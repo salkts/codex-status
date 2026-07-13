@@ -599,12 +599,22 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         statusItem.view = statusBarView
 
         configureUpdater()
-        autoUpdateTestPending = Bundle.main.object(forInfoDictionaryKey: "CodexStatusAutoUpdateTest") as? Bool == true
         render()
         refresh()
         runUsageMaintenanceSoon()
         checkForUpdatesIfNeeded(force: false)
         scheduleMidnightUpdateCheck()
+
+        if Bundle.main.object(forInfoDictionaryKey: "CodexStatusAutoUpdateTest") as? Bool == true {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self else { return }
+                if self.updateCheckInFlight {
+                    self.autoUpdateTestPending = true
+                } else {
+                    self.installAvailableUpdate()
+                }
+            }
+        }
 
         let timer = Timer(timeInterval: pollInterval, repeats: true) { [weak self] _ in
             self?.refresh()
