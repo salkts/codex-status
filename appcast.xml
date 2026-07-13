@@ -6,13 +6,13 @@
         <description>Secure updates for Codex Status.</description>
         <language>en</language>
         <item>
-            <title>0.2.0-beta.1</title>
-            <pubDate>Mon, 13 Jul 2026 20:40:30 +0800</pubDate>
-            <link>https://github.com/salkts/codex-status/releases/tag/v0.2.0-beta.1</link>
-            <sparkle:version>2</sparkle:version>
-            <sparkle:shortVersionString>0.2.0-beta.1</sparkle:shortVersionString>
+            <title>0.2.1-beta.1</title>
+            <pubDate>Mon, 13 Jul 2026 21:34:26 +0800</pubDate>
+            <link>https://github.com/salkts/codex-status/releases/tag/v0.2.1-beta.1</link>
+            <sparkle:version>3</sparkle:version>
+            <sparkle:shortVersionString>0.2.1-beta.1</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/salkts/codex-status/releases/download/v0.2.0-beta.1/Codex-Status-0.2.0-beta.1.zip" length="1847353" type="application/octet-stream" sparkle:edSignature="NXbKAiACPbGytpJe3KFAnMfdYdGEZArd+YzvXIY24lI7dU/2BIbQ6ruN1Saj3+PnYeV4zN5ABDTrTktXzTu8Ag=="/>
+            <enclosure url="https://github.com/salkts/codex-status/releases/download/v0.2.1-beta.1/Codex-Status-0.2.1-beta.1.zip" length="1850974" type="application/octet-stream" sparkle:edSignature="OJNosfwgzCsKkJL7YVppLbl+U3dxD349L0henzIMMDtBUgAKAw6R5N4Y2J364SA9Tw3lHP582iDAQFfouW9sCA=="/>
         </item>
     </channel>
 </rss>
