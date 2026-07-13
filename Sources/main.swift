@@ -168,6 +168,7 @@ final class StatusBarContentView: NSView {
         let title: String
         let item: ActiveItem?
         let completed: Bool
+        let updated: Bool
         let opensCodex: Bool
         let opensMenu: Bool
     }
@@ -242,7 +243,7 @@ final class StatusBarContentView: NSView {
 
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: segment.completed ? NSColor.systemGreen : NSColor.labelColor
+                .foregroundColor: segment.updated ? NSColor.systemBlue : (segment.completed ? NSColor.systemGreen : NSColor.labelColor)
             ]
             let string = segment.title as NSString
             let size = string.size(withAttributes: attributes)
@@ -391,6 +392,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     private var usageRepairDidRunThisLaunch = false
     private var usageBackfillDidRunThisLaunch = false
     private var updateState: UpdateState = .idle
+    private var updateInstalledNoticeUntil: Date?
     private var updateCheckInFlight = false
     private var lastUpdateCheck = Date.distantPast
     private var usageMaintenanceInFlight = false
@@ -599,6 +601,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         statusItem.view = statusBarView
 
         configureUpdater()
+        consumeInstalledUpdateMarker()
         render()
         refresh()
         runUsageMaintenanceSoon()
@@ -710,6 +713,20 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
 
     @objc private func openReleasesPage() {
         NSWorkspace.shared.open(repositoryURL.appendingPathComponent("releases"))
+    }
+
+    private var isShowingInstalledUpdateNotice: Bool {
+        guard let updateInstalledNoticeUntil else { return false }
+        return Date() < updateInstalledNoticeUntil
+    }
+
+    private func consumeInstalledUpdateMarker() {
+        guard let expectedBuild = defaults.string(forKey: "pendingInstalledUpdateBuild"),
+              let currentBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+              expectedBuild == currentBuild else { return }
+        defaults.removeObject(forKey: "pendingInstalledUpdateBuild")
+        defaults.synchronize()
+        updateInstalledNoticeUntil = Date().addingTimeInterval(3)
     }
 
     private func configureUpdater() {
@@ -1846,7 +1863,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
 
     private func render() {
         let icon = currentStatusIcon()
-        let segments = showTimerStrip ? statusBarSegments() : []
+        let segments = (showTimerStrip || isShowingInstalledUpdateNotice) ? statusBarSegments() : []
         let segmentsKey = statusBarSegmentsKey(segments)
         let badge = showsUpdateBadge()
         let renderKey = "\(segmentsKey)|update:\(badge ? "1" : "0")"
@@ -1870,6 +1887,9 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     }
 
     private func shouldAnimateIcon() -> Bool {
+        if isShowingInstalledUpdateNotice {
+            return false
+        }
         if snapshot.kind == .command {
             return true
         }
@@ -1914,6 +1934,9 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     }
 
     private func statusIconColor() -> (NSColor, String) {
+        if isShowingInstalledUpdateNotice {
+            return (recentColor, "updated")
+        }
         let color: NSColor
         let key: String
         switch snapshot.kind {
@@ -1934,6 +1957,16 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     }
 
     private func statusBarSegments() -> [StatusBarContentView.Segment] {
+        if isShowingInstalledUpdateNotice {
+            return [StatusBarContentView.Segment(
+                title: "Updated",
+                item: nil,
+                completed: false,
+                updated: true,
+                opensCodex: false,
+                opensMenu: false
+            )]
+        }
         let entries = menuBarTimerEntries()
         let overflow = max(0, snapshot.activeItems.count - max(1, maxMenuBarChats))
         let opensDirectly = snapshot.activeItems.count == 1
@@ -1942,6 +1975,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
                 title: entry.title,
                 item: opensDirectly ? entry.item : nil,
                 completed: entry.completed,
+                updated: false,
                 opensCodex: entry.opensCodex,
                 opensMenu: entry.opensMenu || (!opensDirectly && entry.item != nil)
             )
@@ -1952,6 +1986,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
                 title: "+\(overflow)",
                 item: nil,
                 completed: false,
+                updated: false,
                 opensCodex: false,
                 opensMenu: true
             ))
@@ -1966,6 +2001,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
                 segment.title,
                 segment.item?.id ?? "",
                 segment.completed ? "1" : "0",
+                segment.updated ? "1" : "0",
                 segment.opensCodex ? "1" : "0",
                 segment.opensMenu ? "1" : "0"
             ].joined(separator: "\u{1f}")
@@ -2861,6 +2897,8 @@ extension CodexStatusController: SPUUpdaterDelegate {
         immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
     ) -> Bool {
         guard installRequestedFromMenu else { return false }
+        defaults.set(item.versionString, forKey: "pendingInstalledUpdateBuild")
+        defaults.synchronize()
         updateState = .installing
         render()
         immediateInstallHandler()

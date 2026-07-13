@@ -90,7 +90,9 @@ open -na "$INSTALLED/Codex Status Update Test.app"
 
 for _ in $(seq 1 45); do
   VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INSTALLED/Codex Status Update Test.app/Contents/Info.plist" 2>/dev/null || true)"
+  PENDING_UPDATE="$(defaults read "$TEST_BUNDLE_IDENTIFIER" pendingInstalledUpdateBuild 2>/dev/null || true)"
   if [[ "$VERSION" == "0.2.0" ]] && pgrep -f "$INSTALLED/.*/CodexStatus" >/dev/null; then
+    [[ -z "$PENDING_UPDATE" ]] || { sleep 0.1; continue; }
     codesign --verify --deep --strict "$INSTALLED/Codex Status Update Test.app"
     echo "One-click update verified: 0.1.0 -> 0.2.0, replacement and relaunch succeeded."
     exit 0

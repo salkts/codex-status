@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+- Show a blue `Updated` confirmation for three seconds after Sparkle replaces
+  and relaunches the app.
+- Make local and public updater verification deterministic across fast and slow
+  update-feed discovery.
+
 ## 0.2.0
 
 - Embeds pinned Sparkle 2.9.4 for secure in-app updates.
