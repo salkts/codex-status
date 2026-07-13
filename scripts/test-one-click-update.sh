@@ -79,6 +79,13 @@ codesign --force --deep --sign - "$INSTALLED/Codex Status Update Test.app" >/dev
 
 python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$SERVER" >"$TEST_ROOT/server.log" 2>&1 &
 SERVER_PID=$!
+for _ in $(seq 1 50); do
+  if curl --fail --silent --output /dev/null "http://127.0.0.1:$PORT/appcast.xml"; then
+    break
+  fi
+  sleep 0.1
+done
+curl --fail --silent --output /dev/null "http://127.0.0.1:$PORT/appcast.xml"
 open -na "$INSTALLED/Codex Status Update Test.app"
 
 for _ in $(seq 1 45); do
