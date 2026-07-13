@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Add a true rolling 24-hour filter to Activity statistics.
+
 ## 0.2.1
 
 - Show a blue `Updated` confirmation for three seconds after Sparkle replaces

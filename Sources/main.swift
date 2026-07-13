@@ -412,6 +412,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     }
 
     private enum UsageWindow: String {
+        case twentyFourHours
         case sevenDays
         case thirtyDays
         case sixtyDays
@@ -951,6 +952,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         content.addSubview(statsSection)
 
         let dateFilters = [
+            ("24H", 2204, NSRect(x: 430, y: 480, width: 40, height: 22)),
             ("7D", 2200, NSRect(x: 478, y: 480, width: 28, height: 22)),
             ("30D", 2201, NSRect(x: 514, y: 480, width: 38, height: 22)),
             ("60D", 2202, NSRect(x: 560, y: 480, width: 38, height: 22)),
@@ -1103,6 +1105,8 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
 
     @objc private func changeUsageWindow(_ sender: NSButton) {
         switch sender.tag {
+        case 2204:
+            usageWindow = .twentyFourHours
         case 2200:
             usageWindow = .sevenDays
         case 2202:
@@ -1147,6 +1151,8 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     private func updateSettingsFilterStyles(in content: NSView) {
         let selectedWindowTag: Int
         switch usageWindow {
+        case .twentyFourHours:
+            selectedWindowTag = 2204
         case .sevenDays:
             selectedWindowTag = 2200
         case .thirtyDays:
@@ -1167,7 +1173,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
             selectedSourceTag = 2212
         }
 
-        for tag in [2200, 2201, 2202, 2203, 2210, 2211, 2212] {
+        for tag in [2204, 2200, 2201, 2202, 2203, 2210, 2211, 2212] {
             guard let button = content.viewWithTag(tag) as? NSButton else { continue }
             let selected = tag == selectedWindowTag || tag == selectedSourceTag
             let color = NSColor(calibratedWhite: selected ? 0.88 : 0.62, alpha: 1)
@@ -1675,6 +1681,22 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     private func usageStats(window: UsageWindow, source: UsageSourceFilter, now: Date = Date()) -> UsageStats {
         var store = readUsageStore(now: now)
         compactUsageStore(&store, now: now)
+        if window == .twentyFourHours {
+            let cutoff = now.addingTimeInterval(-24 * 60 * 60)
+            let sessions = store.sessions.filter { session in
+                usageSourceMatches(session.sourceType, filter: source)
+                    && session.completedAt >= cutoff
+                    && session.completedAt <= now
+            }
+            let total = sessions.reduce(0) { $0 + $1.durationSeconds }
+            return UsageStats(
+                turnsCompleted: sessions.count,
+                totalDurationSeconds: total,
+                averageDurationSeconds: sessions.isEmpty ? 0 : total / sessions.count,
+                longestDurationSeconds: sessions.map(\.durationSeconds).max() ?? 0,
+                trackingStartedAt: store.dailyRollups.isEmpty && store.sessions.isEmpty ? nil : store.trackingStartedAt
+            )
+        }
         let rows = store.dailyRollups.filter { rollup in
             usageSourceMatches(rollup.sourceType, filter: source) && usageDateMatches(rollup.date, window: window, now: now)
         }
@@ -1705,6 +1727,8 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         guard window != .all else { return true }
         let days: Int
         switch window {
+        case .twentyFourHours:
+            days = 1
         case .sevenDays:
             days = 7
         case .thirtyDays:
