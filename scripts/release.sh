@@ -13,6 +13,7 @@ ARCHIVE_NAME="Codex-Status-${VERSION}.zip"
 ARCHIVE="$DIST/$ARCHIVE_NAME"
 DMG="$DIST/Codex-Status-${VERSION}.dmg"
 APPCAST="$ROOT/appcast.xml"
+GENERATED_APPCAST="$DIST/appcast.xml"
 SPARKLE_PRIVATE_KEY="${SPARKLE_PRIVATE_KEY:-$HOME/Library/Application Support/Codex Status Release/sparkle-ed25519-key}"
 PUBLISH="${PUBLISH:-0}"
 
@@ -62,16 +63,17 @@ xcrun stapler staple "$DMG"
 APPCAST_DIR="$(mktemp -d -t codex-status-appcast)"
 trap 'rm -rf "$APPCAST_DIR"' EXIT
 cp "$ARCHIVE" "$APPCAST_DIR/"
+cp "$APPCAST" "$GENERATED_APPCAST"
 "$ROOT/vendor/Sparkle/bin/generate_appcast" \
   --ed-key-file "$SPARKLE_PRIVATE_KEY" \
   --download-url-prefix "https://github.com/salkts/codex-status/releases/download/$TAG/" \
   --link "https://github.com/salkts/codex-status" \
   --maximum-versions 1 \
   --maximum-deltas 0 \
-  -o "$APPCAST" \
+  -o "$GENERATED_APPCAST" \
   "$APPCAST_DIR"
 
-SIGNATURE="$(xmllint --xpath 'string(//*[local-name()="enclosure"]/@*[local-name()="edSignature"])' "$APPCAST")"
+SIGNATURE="$(xmllint --xpath 'string(//*[local-name()="enclosure"]/@*[local-name()="edSignature"])' "$GENERATED_APPCAST")"
 if [[ -z "$SIGNATURE" ]]; then
   echo "Generated appcast is missing the Sparkle EdDSA signature." >&2
   exit 1
@@ -84,7 +86,7 @@ xcrun stapler validate "$DMG"
 echo "Release artifacts are ready:"
 echo "  $ARCHIVE"
 echo "  $DMG"
-echo "  $APPCAST"
+echo "  $GENERATED_APPCAST"
 
 if [[ "$PUBLISH" != "1" ]]; then
   echo
@@ -98,6 +100,7 @@ gh release create "$TAG" "$ARCHIVE" "$DMG" \
   --title "Codex Status $VERSION" \
   --generate-notes
 
+cp "$GENERATED_APPCAST" "$APPCAST"
 git -C "$ROOT" add appcast.xml
 if [[ "$(git -C "$ROOT" diff --cached --name-only)" != "appcast.xml" ]]; then
   echo "Refusing to publish an appcast commit containing other files." >&2

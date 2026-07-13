@@ -135,6 +135,23 @@ Sparkle uses the appcast on `main` as the authoritative update source. The
 release assets are published before that feed advertises them, so clients never
 receive a download URL that does not exist yet.
 
+### Unsigned Beta
+
+Until Developer ID enrollment is available, an explicitly labeled prerelease
+can be built and published without Apple notarization:
+
+```bash
+PUBLISH=1 ./scripts/release-beta.sh 0.2.0 2 1
+```
+
+This path is intentionally separate from `release.sh`: it asserts that the app
+is only ad-hoc signed, marks the GitHub release as a prerelease, publishes SHA-256
+checksums, signs the Sparkle archive with Ed25519, and verifies the downloaded
+public asset before succeeding. New users must Control-click the app and choose
+**Open**, or approve it under **System Settings > Privacy & Security**, on first
+launch. A later notarized release must use a higher `CFBundleVersion` than the
+beta so Sparkle can upgrade beta installations.
+
 Verify the complete replacement-and-relaunch path locally with:
 
 ```bash
@@ -225,7 +242,11 @@ Main source files:
 - `scripts/release-preflight.sh`: signing, notarization, key, Git, and GitHub
   release checks.
 - `scripts/release.sh`: signed, notarized release and appcast generation.
+- `scripts/release-beta.sh`: deliberately unsigned prerelease packaging and
+  publication with Sparkle and checksum verification.
 - `scripts/test-one-click-update.sh`: local `0.1.0 -> 0.2.0` update test.
+- `scripts/test-public-update.sh`: installed-app verification against the live
+  GitHub appcast and release archive.
 - `scripts/verify-release.sh`: plist, code-signing, and DMG verification helper.
 
 Build command used by `build.sh`:
