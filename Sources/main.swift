@@ -396,6 +396,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     private var usageMaintenanceInFlight = false
 #if canImport(Sparkle)
     private var updaterController: SPUStandardUpdaterController?
+    private var autoUpdateTestPending = false
     private var installRequestedFromMenu = false
 #endif
     private lazy var templateLogo = Bundle.main.path(forResource: "codexTemplate", ofType: "png").flatMap(NSImage.init(contentsOfFile:))
@@ -604,11 +605,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         checkForUpdatesIfNeeded(force: false)
         scheduleMidnightUpdateCheck()
 
-        if Bundle.main.object(forInfoDictionaryKey: "CodexStatusAutoUpdateTest") as? Bool == true {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                self?.installAvailableUpdate()
-            }
-        }
+        autoUpdateTestPending = Bundle.main.object(forInfoDictionaryKey: "CodexStatusAutoUpdateTest") as? Bool == true
 
         let timer = Timer(timeInterval: pollInterval, repeats: true) { [weak self] _ in
             self?.refresh()
@@ -2867,6 +2864,13 @@ extension CodexStatusController: SPUUpdaterDelegate {
         error: Error?
     ) {
         updateCheckInFlight = false
+        if autoUpdateTestPending, error == nil {
+            autoUpdateTestPending = false
+            DispatchQueue.main.async { [weak self] in
+                self?.installAvailableUpdate()
+            }
+            return
+        }
         if installRequestedFromMenu, let error {
             installRequestedFromMenu = false
             updateState = .error(error.localizedDescription)

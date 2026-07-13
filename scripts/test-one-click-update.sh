@@ -15,16 +15,19 @@ s.close()
 PY
 )"
 SERVER_PID=""
+TEST_BUNDLE_IDENTIFIER="com.sal.codex-status.updater-test"
 
 cleanup() {
   [[ -z "$SERVER_PID" ]] || kill "$SERVER_PID" 2>/dev/null || true
   pkill -f "$INSTALLED/.*/CodexStatus" 2>/dev/null || true
+  defaults delete "$TEST_BUNDLE_IDENTIFIER" 2>/dev/null || true
   rm -rf "$TEST_ROOT"
   "$ROOT/build.sh" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
 mkdir -p "$SERVER" "$INSTALLED"
+defaults delete "$TEST_BUNDLE_IDENTIFIER" 2>/dev/null || true
 openssl rand 32 | base64 > "$KEY_FILE"
 chmod 600 "$KEY_FILE"
 printf '302e020100300506032b657004220420' | xxd -r -p > "$TEST_ROOT/private.der"
@@ -33,7 +36,7 @@ openssl pkey -in "$TEST_ROOT/private.der" -inform DER -pubout -outform DER -out 
 SPARKLE_PUBLIC_KEY="$(tail -c 32 "$TEST_ROOT/public.der" | base64)"
 
 COMMON=(
-  BUNDLE_IDENTIFIER=com.sal.codex-status.updater-test
+  BUNDLE_IDENTIFIER="$TEST_BUNDLE_IDENTIFIER"
   DISPLAY_NAME="Codex Status Update Test"
   FEED_URL="http://127.0.0.1:$PORT/appcast.xml"
   SPARKLE_PUBLIC_KEY="$SPARKLE_PUBLIC_KEY"
