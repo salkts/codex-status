@@ -2865,7 +2865,7 @@ extension CodexStatusController: SPUUpdaterDelegate {
         updateCheckInFlight = false
         if autoUpdateTestPending, error == nil {
             autoUpdateTestPending = false
-            DispatchQueue.main.async { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 self?.installAvailableUpdate()
             }
             return
