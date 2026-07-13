@@ -599,13 +599,12 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         statusItem.view = statusBarView
 
         configureUpdater()
+        autoUpdateTestPending = Bundle.main.object(forInfoDictionaryKey: "CodexStatusAutoUpdateTest") as? Bool == true
         render()
         refresh()
         runUsageMaintenanceSoon()
         checkForUpdatesIfNeeded(force: false)
         scheduleMidnightUpdateCheck()
-
-        autoUpdateTestPending = Bundle.main.object(forInfoDictionaryKey: "CodexStatusAutoUpdateTest") as? Bool == true
 
         let timer = Timer(timeInterval: pollInterval, repeats: true) { [weak self] _ in
             self?.refresh()
