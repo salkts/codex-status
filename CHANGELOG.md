@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0
+
+- Embeds pinned Sparkle 2.9.4 for secure in-app updates.
+- Adds Ed25519-signed appcast releases and one-click replacement/relaunch.
+- Adds universal Intel and Apple Silicon release builds.
+- Adds Developer ID signing, notarization, DMG, and appcast release tooling.
+- Adds an automated end-to-end updater test covering download, replacement,
+  and relaunch from 0.1.0 to 0.2.0.
+- Makes rollout completion events authoritative over stale process-manager
+  entries after recent Codex log format changes.
+- Uses file size and modification time when caching active rollout state so
+  terminal events are not hidden by same-timestamp writes.
+
 ## 0.1.0
 
 - Initial public release candidate.

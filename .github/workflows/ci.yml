@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-update:
+    runs-on: macos-14
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Validate sources and scripts
+        run: |
+          bash -n build.sh scripts/*.sh
+          plutil -lint Info.plist
+          xmllint --noout appcast.xml
+          git diff --check
+
+      - name: Build universal app
+        run: |
+          UNIVERSAL=1 ./build.sh
+          ARCHITECTURES="$(lipo -archs 'build/Codex Status.app/Contents/MacOS/CodexStatus')"
+          [[ "$ARCHITECTURES" == *arm64* && "$ARCHITECTURES" == *x86_64* ]]
+          ./scripts/verify-release.sh
+
+      - name: Verify secure one-click replacement and relaunch
+        run: ./scripts/test-one-click-update.sh

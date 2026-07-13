@@ -19,9 +19,9 @@
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.1.0</string>
+  <string>0.2.0</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>2</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>LSUIElement</key>
@@ -30,5 +30,13 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright (c) 2026 Sal. All rights reserved.</string>
+	<key>SUFeedURL</key>
+	<string>https://raw.githubusercontent.com/salkts/codex-status/main/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>J8dl30Sl+dIUn5hPxqyQgemg+7F+XgqvXCPwj9+ccPA=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<false/>
+	<key>SUAllowsAutomaticUpdates</key>
+	<true/>
 </dict>
 </plist>

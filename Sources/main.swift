@@ -43,6 +43,17 @@ struct RolloutSession {
     let hasTurnState: Bool
 }
 
+struct RolloutFileFingerprint: Equatable {
+    let contentUpdatedAt: Date
+    let fileSize: UInt64
+}
+
+struct RolloutSessionCacheEntry {
+    let fingerprint: RolloutFileFingerprint
+    let session: RolloutSession
+    let parsedAt: Date
+}
+
 struct CompletedTurnRecord {
     let threadId: String
     let turnId: String
@@ -340,12 +351,12 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     private let conversationMenu = NSMenu()
     private let home = FileManager.default.homeDirectoryForCurrentUser
     private let repositoryURL = URL(string: "https://github.com/salkts/codex-status")!
-    private let latestCommitURL = URL(string: "https://api.github.com/repos/salkts/codex-status/commits/main")!
     private let pollInterval: TimeInterval = 2.5
     private let displayInterval: TimeInterval = 1.0
     private let animationInterval: TimeInterval = 1.0 / 12.0
     private let recentWindow: TimeInterval = 10 * 60
     private let activeWriteWindow: TimeInterval = 10 * 60
+    private let activeCacheSettleWindow: TimeInterval = 1
     private let activeTurnStaleWindow: TimeInterval = 24 * 60 * 60
     private let usageBackfillWindow: TimeInterval = 24 * 60 * 60
     private let usageBackfillMaxFiles = 48
@@ -375,7 +386,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     private var lastRenderedSegmentsKey = "<unset>"
     private var cachedStatusIcon: NSImage?
     private var cachedStatusIcons: [String: NSImage] = [:]
-    private var rolloutSessionCache: [String: (contentUpdatedAt: Date, session: RolloutSession)] = [:]
+    private var rolloutSessionCache: [String: RolloutSessionCacheEntry] = [:]
     private var rolloutPathByThreadIdCache: [String: String?] = [:]
     private var usageRepairDidRunThisLaunch = false
     private var usageBackfillDidRunThisLaunch = false
@@ -385,6 +396,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     private var usageMaintenanceInFlight = false
 #if canImport(Sparkle)
     private var updaterController: SPUStandardUpdaterController?
+    private var installRequestedFromMenu = false
 #endif
     private lazy var templateLogo = Bundle.main.path(forResource: "codexTemplate", ofType: "png").flatMap(NSImage.init(contentsOfFile:))
     private lazy var startupLogo = Bundle.main.path(forResource: "codexStartupLogo", ofType: "png").flatMap(NSImage.init(contentsOfFile:))
@@ -592,6 +604,12 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         checkForUpdatesIfNeeded(force: false)
         scheduleMidnightUpdateCheck()
 
+        if Bundle.main.object(forInfoDictionaryKey: "CodexStatusAutoUpdateTest") as? Bool == true {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                self?.installAvailableUpdate()
+            }
+        }
+
         let timer = Timer(timeInterval: pollInterval, repeats: true) { [weak self] _ in
             self?.refresh()
         }
@@ -673,9 +691,11 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     @objc private func installAvailableUpdate() {
 #if canImport(Sparkle)
         if let updater = updaterController?.updater, updater.canCheckForUpdates {
+            installRequestedFromMenu = true
             updateState = .downloading
             render()
-            updater.checkForUpdates()
+            updater.automaticallyDownloadsUpdates = true
+            updater.checkForUpdatesInBackground()
             return
         }
 #endif
@@ -691,7 +711,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String != nil else { return }
         updaterController = SPUStandardUpdaterController(
             startingUpdater: true,
-            updaterDelegate: nil,
+            updaterDelegate: self,
             userDriverDelegate: nil
         )
 #endif
@@ -700,39 +720,14 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     private func checkForUpdatesIfNeeded(force: Bool) {
         guard force || Date().timeIntervalSince(lastUpdateCheck) >= 24 * 60 * 60 else { return }
         guard !updateCheckInFlight else { return }
+#if canImport(Sparkle)
+        guard let updater = updaterController?.updater, updater.canCheckForUpdates else { return }
         updateCheckInFlight = true
         lastUpdateCheck = Date()
         updateState = .checking
         render()
-
-        var request = URLRequest(url: latestCommitURL)
-        request.setValue("Codex Status", forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: request) { [weak self] data, _, error in
-            guard let self else { return }
-            var nextState: UpdateState = .idle
-            defer {
-                DispatchQueue.main.async {
-                    self.updateCheckInFlight = false
-                    self.updateState = nextState
-                    self.render()
-                }
-            }
-
-            guard error == nil,
-                  let data,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let sha = obj["sha"] as? String else {
-                nextState = .idle
-                return
-            }
-
-            let currentCommit = (Bundle.main.object(forInfoDictionaryKey: "CodexStatusGitCommit") as? String) ?? ""
-            if !currentCommit.isEmpty && !sha.hasPrefix(currentCommit) && !currentCommit.hasPrefix(sha) {
-                nextState = .available(version: String(sha.prefix(7)), url: self.repositoryURL.appendingPathComponent("releases"))
-            } else {
-                nextState = .idle
-            }
-        }.resume()
+        updater.checkForUpdateInformation()
+#endif
     }
 
     private func scheduleMidnightUpdateCheck() {
@@ -1716,9 +1711,18 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         let sessionTitles = readSessionTitleIndex()
         let rolloutSessions = readRecentRolloutSessions(titleIndex: sessionTitles)
         recordUsage(for: rolloutSessions, now: now)
+        let terminalCommandCutoffs = rolloutSessions.reduce(into: [String: Date]()) { cutoffs, rollout in
+            guard rollout.hasTurnState, !rollout.isTurnActive else { return }
+            let cutoff = rollout.turnCompletedAt ?? rollout.updatedAt
+            cutoffs[rollout.id] = max(cutoffs[rollout.id] ?? cutoff, cutoff)
+        }
         let liveCommands = readChatProcesses().filter { command in
             guard let pid = command.osPid, isProcessAlive(pid: pid) else { return false }
-            return now.timeIntervalSince(Date(timeIntervalSince1970: command.startedAtMs / 1000)) < staleCommandWindow
+            let startedAt = Date(timeIntervalSince1970: command.startedAtMs / 1000)
+            if let terminalCutoff = terminalCommandCutoffs[command.conversationId], startedAt <= terminalCutoff {
+                return false
+            }
+            return now.timeIntervalSince(startedAt) < staleCommandWindow
         }
 
         let activeRollouts = rolloutSessions.filter { rollout in
@@ -2236,10 +2240,12 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     private func readRolloutSession(from entry: ThreadIndexEntry, titleIndex: [String: String]) -> RolloutSession? {
         guard FileManager.default.fileExists(atPath: entry.rolloutPath) else { return nil }
         let url = URL(fileURLWithPath: entry.rolloutPath)
-        let contentUpdatedAt = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date(timeIntervalSince1970: entry.touchedAtMs / 1000)
+        let fingerprint = rolloutFingerprint(at: url)
+        let contentUpdatedAt = fingerprint?.contentUpdatedAt ?? Date(timeIntervalSince1970: entry.touchedAtMs / 1000)
         let indexedUpdatedAt = Date(timeIntervalSince1970: entry.touchedAtMs / 1000)
         if let cached = rolloutSessionCache[entry.rolloutPath],
-           cached.contentUpdatedAt == contentUpdatedAt {
+           let fingerprint,
+           shouldReuseCachedRollout(cached, fingerprint: fingerprint, updatedAt: max(indexedUpdatedAt, contentUpdatedAt)) {
             let session = cached.session
             return RolloutSession(
                 id: entry.id,
@@ -2273,13 +2279,15 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
             isTurnActive: turnState.isActive,
             hasTurnState: turnState.hasState
         )
-        cacheRolloutSession(session, contentUpdatedAt: contentUpdatedAt)
+        cacheRolloutSession(session, fingerprint: fingerprint)
         return session
     }
 
     private func readRolloutSession(at url: URL, updatedAt: Date, titleIndex: [String: String]) -> RolloutSession? {
+        let fingerprint = rolloutFingerprint(at: url)
         if let cached = rolloutSessionCache[url.path],
-           cached.contentUpdatedAt == updatedAt {
+           let fingerprint,
+           shouldReuseCachedRollout(cached, fingerprint: fingerprint, updatedAt: updatedAt) {
             let session = cached.session
             return RolloutSession(
                 id: session.id,
@@ -2323,15 +2331,46 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
             isTurnActive: turnState.isActive,
             hasTurnState: turnState.hasState
         )
-        cacheRolloutSession(session, contentUpdatedAt: updatedAt)
+        cacheRolloutSession(session, fingerprint: fingerprint)
         return session
     }
 
-    private func cacheRolloutSession(_ session: RolloutSession, contentUpdatedAt: Date) {
-        rolloutSessionCache[session.path] = (contentUpdatedAt, session)
+    private func rolloutFingerprint(at url: URL) -> RolloutFileFingerprint? {
+        guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+              let contentUpdatedAt = values.contentModificationDate,
+              let fileSize = values.fileSize,
+              fileSize >= 0 else { return nil }
+        return RolloutFileFingerprint(contentUpdatedAt: contentUpdatedAt, fileSize: UInt64(fileSize))
+    }
+
+    private func shouldReuseCachedRollout(
+        _ cached: RolloutSessionCacheEntry,
+        fingerprint: RolloutFileFingerprint,
+        updatedAt: Date
+    ) -> Bool {
+        guard cached.fingerprint == fingerprint else { return false }
+        if cached.session.hasTurnState {
+            if cached.session.isTurnActive {
+                return cached.parsedAt.timeIntervalSince(fingerprint.contentUpdatedAt) >= activeCacheSettleWindow
+            }
+            return true
+        }
+        return Date().timeIntervalSince(updatedAt) >= activeWriteWindow
+    }
+
+    private func cacheRolloutSession(_ session: RolloutSession, fingerprint: RolloutFileFingerprint?) {
+        guard let fingerprint else {
+            rolloutSessionCache.removeValue(forKey: session.path)
+            return
+        }
+        rolloutSessionCache[session.path] = RolloutSessionCacheEntry(
+            fingerprint: fingerprint,
+            session: session,
+            parsedAt: Date()
+        )
         guard rolloutSessionCache.count > 256 else { return }
         let oldestKeys = rolloutSessionCache
-            .sorted { $0.value.contentUpdatedAt < $1.value.contentUpdatedAt }
+            .sorted { $0.value.fingerprint.contentUpdatedAt < $1.value.fingerprint.contentUpdatedAt }
             .prefix(rolloutSessionCache.count - 256)
             .map(\.key)
         oldestKeys.forEach { rolloutSessionCache.removeValue(forKey: $0) }
@@ -2356,15 +2395,9 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     }
 
     private func readRolloutTurnState(at url: URL) -> (turnId: String?, startedAt: Date?, completedAt: Date?, completionReason: String?, isActive: Bool, hasState: Bool) {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return (nil, nil, nil, nil, false, false) }
-        defer { try? handle.close() }
-
-        let size = (try? handle.seekToEnd()) ?? 0
         let chunk: UInt64 = 2 * 1024 * 1024
-        try? handle.seek(toOffset: size > chunk ? size - chunk : 0)
-
-        guard let data = try? handle.readToEnd(),
-              let text = String(data: data, encoding: .utf8) else { return (nil, nil, nil, nil, false, false) }
+        let objects = readJSONObjectsFromTail(at: url, maxBytes: chunk)
+        guard !objects.isEmpty else { return (nil, nil, nil, nil, false, false) }
 
         var lastTurnId: String?
         var openTurnStartedAt: Date?
@@ -2377,10 +2410,8 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         var completionReasonByTurnId: [String: String] = [:]
         var sawCompaction = false
 
-        for line in text.split(separator: "\n") {
-            guard let lineData = String(line).data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
-                  let type = obj["type"] as? String else { continue }
+        for obj in objects {
+            guard let type = obj["type"] as? String else { continue }
 
             let timestamp = (obj["timestamp"] as? String).flatMap { ISO8601DateFormatter.codexAny.date(from: $0) }
             if type == "compacted" {
@@ -2408,6 +2439,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
                       let payload = obj["payload"] as? [String: Any],
                       payload["type"] as? String == "task_complete",
                       let turnId = payload["turn_id"] as? String {
+                lastTurnId = turnId
                 completedTurnIds.insert(turnId)
                 completionReasonByTurnId[turnId] = "completed"
                 if let completedAt = completedAt(from: payload, fallback: timestamp) {
@@ -2420,6 +2452,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
             } else if type == "event_msg",
                       let payload = obj["payload"] as? [String: Any],
                       let turnId = abortedTurnId(from: payload, fallback: lastTurnId) {
+                lastTurnId = turnId
                 abortedTurnIds.insert(turnId)
                 completionReasonByTurnId[turnId] = "stopped"
                 lastCompletedStartedAt = openTurnStartedAt ?? firstSeenByTurnId[turnId]
@@ -2469,6 +2502,30 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
             startedAt = min(startedAt ?? fullStart, fullStart)
         }
         return (turnId, startedAt, nil, nil, true, true)
+    }
+
+    private func readJSONObjectsFromTail(at url: URL, maxBytes: UInt64) -> [[String: Any]] {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+
+        guard let size = try? handle.seekToEnd() else { return [] }
+        let intendedOffset = size > maxBytes ? size - maxBytes : 0
+        let readOffset = intendedOffset > 0 ? intendedOffset - 1 : 0
+        guard (try? handle.seek(toOffset: readOffset)) != nil,
+              var data = try? handle.readToEnd() else { return [] }
+
+        if intendedOffset > 0 {
+            guard let newline = data.firstIndex(of: 0x0A) else { return [] }
+            let next = data.index(after: newline)
+            data = next < data.endIndex ? Data(data[next...]) : Data()
+        }
+
+        return data.split(separator: 0x0A, omittingEmptySubsequences: true).compactMap { line in
+            guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else {
+                return nil
+            }
+            return object
+        }
     }
 
     private func readTaskStartedAt(in url: URL, turnId: String) -> Date? {
@@ -2770,6 +2827,57 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         return "\(seconds / 86400)d ago"
     }
 }
+
+#if canImport(Sparkle)
+extension CodexStatusController: SPUUpdaterDelegate {
+    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        if installRequestedFromMenu {
+            updateState = .downloading
+        } else {
+            updateState = .available(version: item.displayVersionString, url: item.infoURL ?? item.fileURL)
+        }
+        render()
+    }
+
+    func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: Error) {
+        if installRequestedFromMenu {
+            installRequestedFromMenu = false
+            updateState = .error("The update is no longer available. Please try again later.")
+        } else {
+            updateState = .idle
+        }
+        render()
+    }
+
+    func updater(
+        _ updater: SPUUpdater,
+        willInstallUpdateOnQuit item: SUAppcastItem,
+        immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
+    ) -> Bool {
+        guard installRequestedFromMenu else { return false }
+        updateState = .installing
+        render()
+        immediateInstallHandler()
+        return true
+    }
+
+    func updater(
+        _ updater: SPUUpdater,
+        didFinishUpdateCycleFor updateCheck: SPUUpdateCheck,
+        error: Error?
+    ) {
+        updateCheckInFlight = false
+        if installRequestedFromMenu, let error {
+            installRequestedFromMenu = false
+            updateState = .error(error.localizedDescription)
+            render()
+        } else if error != nil {
+            updateState = .idle
+            render()
+        }
+    }
+}
+#endif
 
 extension ISO8601DateFormatter {
     static let codex: ISO8601DateFormatter = {

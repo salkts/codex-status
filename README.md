@@ -34,8 +34,8 @@ turn logs, then presents a compact status view:
   and longest turn.
 - **Bounded recent stats backfill** that scans recently modified rollout logs
   to correct missed or undercounted completed turns.
-- **Update indicator groundwork** with a GitHub commit check, blue menu bar
-  badge, and Sparkle-ready update handoff for signed releases.
+- **Secure one-click updates** with a Sparkle appcast, Ed25519 archive
+  signatures, a blue update badge, automatic replacement, and relaunch.
 - **File watching plus polling** for responsive updates when Codex state files
   change.
 - **Optional local diagnostics** written to
@@ -48,12 +48,11 @@ turn logs, then presents a compact status view:
 - Xcode Command Line Tools, including `swiftc`.
 - Codex installed at `/Applications/Codex.app` for open-app behavior.
 - Local Codex state under `~/.codex`.
-- Apple Silicon for the current local build artifact. Universal builds are not
-  wired up yet.
+- Apple Silicon or Intel. Release builds are universal binaries.
 
-The app is currently built directly with `swiftc`; there is no Xcode project,
-Swift Package Manager manifest, Homebrew formula, or notarized installer in this
-repository.
+The app is built directly with `swiftc`; there is no Xcode project or Swift
+Package Manager manifest. Release builds are signed and notarized separately
+from local development builds.
 
 ## Install, Build, and Run
 
@@ -96,14 +95,55 @@ The package script creates:
 dist/Codex-Status.dmg
 ```
 
-Local builds are ad-hoc signed by default. For a Developer ID signed and
-notarized release, provide:
+Local builds are ad-hoc signed by default. Sparkle 2.9.4 is downloaded from its
+official release and verified against a pinned SHA-256 checksum on the first
+build.
+
+## Publishing a Release
+
+Public releases require an Apple Developer Program membership, a Developer ID
+Application certificate, and a `notarytool` Keychain profile. They also require
+the Sparkle private signing seed stored outside the repository at:
+
+```text
+~/Library/Application Support/Codex Status Release/sparkle-ed25519-key
+```
+
+Build the universal app, notarize it, create the signed update archive and DMG,
+and regenerate `appcast.xml` with:
 
 ```bash
 DEVELOPER_ID_APPLICATION="Developer ID Application: Your Name (TEAMID)" \
 NOTARY_PROFILE="notarytool-profile-name" \
-./scripts/package-dmg.sh
+./scripts/release.sh 0.2.0 2
 ```
+
+The script refuses to run with a dirty worktree, mismatched `Info.plist`
+versions, or unavailable signing and notarization credentials. It leaves the
+verified artifacts in `dist/` for review. To publish the GitHub release and then
+commit and push only the generated appcast in the correct order, run the same
+command with `PUBLISH=1`:
+
+```bash
+PUBLISH=1 \
+DEVELOPER_ID_APPLICATION="Developer ID Application: Your Name (TEAMID)" \
+NOTARY_PROFILE="notarytool-profile-name" \
+./scripts/release.sh 0.2.0 2
+```
+
+Sparkle uses the appcast on `main` as the authoritative update source. The
+release assets are published before that feed advertises them, so clients never
+receive a download URL that does not exist yet.
+
+Verify the complete replacement-and-relaunch path locally with:
+
+```bash
+./scripts/test-one-click-update.sh
+```
+
+The test creates an isolated temporary Sparkle keypair. It never reads or
+modifies the production release signing key. GitHub Actions runs this same
+replacement, signature-rejection, and relaunch fixture on every change.
 
 ## How Status Is Detected
 
@@ -169,7 +209,6 @@ The Activity section includes:
 - **Longest turn**: longest recorded completed turn.
 - **Date filters**: `7D`, `30D`, `60D`, and `All`.
 - **Work filters**: `All work`, `Main`, and `Subagents`.
-- **Reset stats**: deletes local Codex Status activity stats.
 
 ## Development
 
@@ -177,12 +216,16 @@ Main source files:
 
 - `Sources/main.swift`: the macOS app, status detection, rendering, settings,
   and menu actions.
-- `Info.plist`: app bundle metadata. The current bundle version is `0.1.0`.
+- `Info.plist`: app bundle, Sparkle feed, and update verification metadata.
 - `build.sh`: direct `swiftc` build script.
 - `Assets/`: local menu bar artwork used by the build.
 - `scripts/probe-state.sh`: diagnostic helper for inspecting local Codex state.
 - `scripts/run-app.sh`: build and relaunch helper for development.
-- `scripts/package-dmg.sh`: local DMG packaging helper.
+- `scripts/fetch-sparkle.sh`: pinned and checksummed Sparkle acquisition.
+- `scripts/release-preflight.sh`: signing, notarization, key, Git, and GitHub
+  release checks.
+- `scripts/release.sh`: signed, notarized release and appcast generation.
+- `scripts/test-one-click-update.sh`: local `0.1.0 -> 0.2.0` update test.
 - `scripts/verify-release.sh`: plist, code-signing, and DMG verification helper.
 
 Build command used by `build.sh`:
@@ -197,16 +240,15 @@ Disable ad-hoc signing during development with:
 CODESIGN=0 ./build.sh
 ```
 
-Sparkle is optional in local builds. To compile and embed a downloaded
-`Sparkle.framework`, pass:
+Sparkle is embedded by default. To use an already downloaded framework, pass:
 
 ```bash
 SPARKLE_FRAMEWORK="/path/to/Sparkle.framework" ./build.sh
 ```
 
-The menu bar can show an update badge from the public GitHub commit check. The
-Sparkle install handoff requires a signed appcast release feed before it can
-replace and relaunch the app automatically.
+Set `WITH_SPARKLE=0` only for a development build that intentionally excludes
+the updater. The update badge is driven by Sparkle's appcast probe, so it only
+appears when the feed contains a valid update that the installed app can use.
 
 ## Troubleshooting
 

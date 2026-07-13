@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+    <channel>
+        <title>Codex Status Updates</title>
+        <link>https://github.com/salkts/codex-status</link>
+        <description>Secure updates for Codex Status.</description>
+        <language>en</language>
+    </channel>
+</rss>
