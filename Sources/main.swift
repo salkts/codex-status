@@ -5,145 +5,6 @@ import ServiceManagement
 import Sparkle
 #endif
 
-struct SessionIndexEntry: Decodable {
-    let id: String
-    let threadName: String?
-    let updatedAt: Date
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case threadName = "thread_name"
-        case updatedAt = "updated_at"
-    }
-}
-
-struct ChatProcess: Decodable {
-    let chatTitle: String?
-    let command: String
-    let conversationId: String
-    let cwd: String?
-    let osPid: Int?
-    let processId: String?
-    let startedAtMs: Double
-    let updatedAtMs: Double?
-}
-
-struct RolloutSession {
-    let id: String
-    let title: String?
-    let cwd: String?
-    let path: String
-    let threadSource: String?
-    let updatedAt: Date
-    let turnId: String?
-    let turnStartedAt: Date?
-    let turnCompletedAt: Date?
-    let turnCompletionReason: String?
-    let isTurnActive: Bool
-    let hasTurnState: Bool
-}
-
-struct RolloutFileFingerprint: Equatable {
-    let contentUpdatedAt: Date
-    let fileSize: UInt64
-}
-
-struct RolloutSessionCacheEntry {
-    let fingerprint: RolloutFileFingerprint
-    let session: RolloutSession
-    let parsedAt: Date
-}
-
-struct CompletedTurnRecord {
-    let threadId: String
-    let turnId: String
-    let path: String
-    let sourceType: String
-    let startedAt: Date
-    let completedAt: Date
-    let completionReason: String
-}
-
-struct ThreadIndexEntry: Decodable {
-    let id: String
-    let rolloutPath: String
-    let touchedAtMs: Double
-    let title: String?
-    let cwd: String?
-    let threadSource: String?
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case rolloutPath = "rollout_path"
-        case touchedAtMs = "touched_at_ms"
-        case title
-        case cwd
-        case threadSource = "thread_source"
-    }
-}
-
-struct ActiveItem {
-    let id: String
-    let title: String
-    let detail: String
-    let pid: Int?
-    let startedAt: Date?
-    let completedAt: Date?
-}
-
-struct UsageSession: Codable {
-    let dedupeKey: String
-    let threadId: String
-    let turnId: String?
-    let sourceType: String
-    let startedAt: Date
-    let completedAt: Date
-    let durationSeconds: Int
-    let completionReason: String
-    let observedFirstAt: Date
-    let observedLastAt: Date
-    let appVersion: String
-}
-
-struct DailyUsageRollup: Codable {
-    var date: String
-    var sourceType: String
-    var sessionsCount: Int
-    var totalDurationSeconds: Int
-    var maxDurationSeconds: Int
-}
-
-struct UsageStore: Codable {
-    var trackingStartedAt: Date
-    var recordedKeys: [String]
-    var sessions: [UsageSession]
-    var dailyRollups: [DailyUsageRollup]
-}
-
-struct UsageStats {
-    let turnsCompleted: Int
-    let totalDurationSeconds: Int
-    let averageDurationSeconds: Int
-    let longestDurationSeconds: Int
-    let trackingStartedAt: Date?
-}
-
-struct StatusSnapshot {
-    enum Kind {
-        case command
-        case completed
-        case running
-        case idle
-    }
-
-    let kind: Kind
-    let title: String
-    let detail: String
-    let startedAt: Date?
-    let updatedAt: Date?
-    let activeItems: [ActiveItem]
-}
-
 enum UpdateState: Equatable {
     case idle
     case checking
@@ -153,18 +14,8 @@ enum UpdateState: Equatable {
     case error(String)
 }
 
-final class ConversationMenuPayload: NSObject {
-    let id: String
-    let clearsWhenOpened: Bool
-
-    init(id: String, clearsWhenOpened: Bool) {
-        self.id = id
-        self.clearsWhenOpened = clearsWhenOpened
-    }
-}
-
 final class StatusBarContentView: NSView {
-    struct Segment {
+    struct Segment: Equatable {
         let title: String
         let item: ActiveItem?
         let completed: Bool
@@ -173,16 +24,17 @@ final class StatusBarContentView: NSView {
         let opensMenu: Bool
     }
 
-    var icon: NSImage?
-    var segments: [Segment] = []
-    var font = NSFont.menuBarFont(ofSize: 12)
+    private var icon: NSImage?
+    private(set) var segments: [Segment] = []
+    private var font = NSFont.menuBarFont(ofSize: 12)
     var onSegmentClick: ((ActiveItem) -> Void)?
     var onOpenCodexClick: (() -> Void)?
     var onMenuClick: (() -> Void)?
     var onConversationMenuClick: (() -> Void)?
-    var showsUpdateBadge = false
+    private var showsUpdateBadge = false
 
-    private var hitRects: [(rect: NSRect, segment: Segment)] = []
+    private var textRects: [NSRect] = []
+    private var contentWidth: CGFloat = 28
     private let iconSize = NSSize(width: 18, height: 18)
     private let horizontalPadding: CGFloat = 5
     private let iconTextGap: CGFloat = 4
@@ -191,19 +43,38 @@ final class StatusBarContentView: NSView {
     private let height: CGFloat = 22
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: measuredWidth(), height: height)
+        NSSize(width: contentWidth, height: height)
     }
 
     func configure(icon: NSImage?, segments: [Segment], font: NSFont, showsUpdateBadge: Bool) {
+        if self.icon != nil, self.segments == segments, self.font == font {
+            updateIcon(icon, showsUpdateBadge: showsUpdateBadge)
+            return
+        }
         self.icon = icon
         self.segments = segments
         self.font = font
         self.showsUpdateBadge = showsUpdateBadge
-        invalidateIntrinsicContentSize()
+        var x = horizontalPadding + iconSize.width
+        if !segments.isEmpty { x += iconTextGap }
+        textRects.removeAll(keepingCapacity: true)
+        for (index, segment) in segments.enumerated() {
+            if index > 0 { x += dividerWidth + segmentGap }
+            let size = (segment.title as NSString).size(withAttributes: [.font: font])
+            let rect = NSRect(x: x, y: (height - ceil(size.height)) / 2,
+                              width: ceil(size.width), height: ceil(size.height))
+            textRects.append(rect)
+            x = rect.maxX + segmentGap
+        }
+        if contentWidth != x + horizontalPadding {
+            contentWidth = x + horizontalPadding
+            invalidateIntrinsicContentSize()
+        }
         needsDisplay = true
     }
 
     func updateIcon(_ icon: NSImage?, showsUpdateBadge: Bool) {
+        guard self.icon !== icon || self.showsUpdateBadge || showsUpdateBadge else { return }
         self.icon = icon
         self.showsUpdateBadge = showsUpdateBadge
         setNeedsDisplay(iconDrawRect().insetBy(dx: -3, dy: -3))
@@ -212,54 +83,24 @@ final class StatusBarContentView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 
-        var x = horizontalPadding
         if let icon {
             icon.draw(in: iconDrawRect())
             drawUpdateBadgeIfNeeded()
         }
-        x += iconSize.width
-        if !dirtyRect.intersects(textDrawBounds()) && !hitRects.isEmpty {
-            return
-        }
-
-        hitRects.removeAll()
-
-        if !segments.isEmpty {
-            x += iconTextGap
-        }
-
+        guard let first = textRects.first, dirtyRect.maxX >= first.minX else { return }
         for (index, segment) in segments.enumerated() {
+            let rect = textRects[index]
             if index > 0 {
                 NSColor.separatorColor.withAlphaComponent(0.9).setFill()
-                let dividerRect = NSRect(
-                    x: x,
-                    y: (bounds.height - 14) / 2,
-                    width: dividerWidth,
-                    height: 14
-                )
-                dividerRect.fill()
-                x += dividerWidth + segmentGap
+                NSRect(x: rect.minX - dividerWidth - segmentGap, y: (height - 14) / 2,
+                       width: dividerWidth, height: 14).fill()
             }
 
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
                 .foregroundColor: segment.updated ? NSColor.systemBlue : (segment.completed ? NSColor.systemGreen : NSColor.labelColor)
             ]
-            let string = segment.title as NSString
-            let size = string.size(withAttributes: attributes)
-            let rect = NSRect(
-                x: x,
-                y: (bounds.height - ceil(size.height)) / 2,
-                width: ceil(size.width),
-                height: ceil(size.height)
-            )
-            string.draw(in: rect, withAttributes: attributes)
-
-            hitRects.append((
-                rect: rect.insetBy(dx: -segmentGap / 2, dy: -4),
-                segment: segment
-            ))
-            x += ceil(size.width) + segmentGap
+            (segment.title as NSString).draw(in: rect, withAttributes: attributes)
         }
     }
 
@@ -275,12 +116,13 @@ final class StatusBarContentView: NSView {
             return
         }
 
-        if let hit = hitRects.first(where: { $0.rect.contains(point) }) {
-            if let item = hit.segment.item {
+        if let index = textRects.firstIndex(where: { $0.insetBy(dx: -segmentGap / 2, dy: -4).contains(point) }) {
+            let segment = segments[index]
+            if let item = segment.item {
                 onSegmentClick?(item)
-            } else if hit.segment.opensCodex {
+            } else if segment.opensCodex {
                 onOpenCodexClick?()
-            } else if hit.segment.opensMenu {
+            } else if segment.opensMenu {
                 onConversationMenuClick?()
             }
             return
@@ -316,30 +158,6 @@ final class StatusBarContentView: NSView {
         NSBezierPath(ovalIn: badge).fill()
     }
 
-    private func textDrawBounds() -> NSRect {
-        NSRect(
-            x: horizontalPadding + iconSize.width,
-            y: 0,
-            width: max(0, bounds.width - horizontalPadding - iconSize.width),
-            height: bounds.height
-        )
-    }
-
-    private func measuredWidth() -> CGFloat {
-        let attributes: [NSAttributedString.Key: Any] = [.font: font]
-        let textWidth = segments.reduce(CGFloat(0)) { partial, segment in
-            partial + ceil((segment.title as NSString).size(withAttributes: attributes).width)
-        }
-        let dividerTotal = CGFloat(max(0, segments.count - 1)) * (dividerWidth + segmentGap)
-        let segmentSpacing = CGFloat(max(0, segments.count)) * segmentGap
-        let textGap = segments.isEmpty ? 0 : iconTextGap
-        return horizontalPadding * 2 + iconSize.width + textGap + textWidth + dividerTotal + segmentSpacing
-    }
-
-    func item(at point: NSPoint) -> ActiveItem? {
-        hitRects.first(where: { $0.rect.contains(point) })?.segment.item
-    }
-
     func iconContains(_ point: NSPoint) -> Bool {
         iconDrawRect().insetBy(dx: -4, dy: -4).contains(point)
     }
@@ -355,47 +173,34 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     private let pollInterval: TimeInterval = 2.5
     private let displayInterval: TimeInterval = 1.0
     private let animationInterval: TimeInterval = 1.0 / 12.0
-    private let recentWindow: TimeInterval = 10 * 60
-    private let activeWriteWindow: TimeInterval = 10 * 60
-    private let activeCacheSettleWindow: TimeInterval = 1
-    private let activeTurnStaleWindow: TimeInterval = 24 * 60 * 60
-    private let usageBackfillWindow: TimeInterval = 24 * 60 * 60
-    private let usageBackfillMaxFiles = 48
-    private let usageBackfillMaxBytes: UInt64 = 2 * 1024 * 1024 * 1024
-    private let completedFinishMinimum: TimeInterval = 5 * 60
-    private let completedRetentionWindow: TimeInterval = 10
-    private let staleCommandWindow: TimeInterval = 24 * 60 * 60
     private let textFont = NSFont.menuBarFont(ofSize: 12)
     private let activeColor = NSColor.systemGreen
     private let recentColor = NSColor.systemBlue
-    private let idleColor = NSColor.secondaryLabelColor
     private let defaults = UserDefaults.standard
     private let stateQueue = DispatchQueue(label: "codex-status.state", qos: .utility)
-    private let watchQueue = DispatchQueue(label: "codex-status.watch", qos: .utility)
-    private var animationStartedAt = Date()
-    private var completedAnimationStart: Date?
-    private var lastCompletedIds = Set<String>()
+    private let animationStartedAt = Date()
     private var refreshInFlight = false
     private var pendingRefresh = false
-    private var refreshWorkItem: DispatchWorkItem?
-    private var fileWatchers: [DispatchSourceFileSystemObject] = []
-    private var watcherFileDescriptors: [CInt] = []
+    private var refreshScheduled = false
     private var cachedCodexRunning = false
     private var lastCodexProcessCheck = Date.distantPast
     private var settingsWindow: NSWindow?
     private var lastRenderedIconKey = ""
-    private var lastRenderedSegmentsKey = "<unset>"
     private var cachedStatusIcon: NSImage?
     private var cachedStatusIcons: [String: NSImage] = [:]
-    private var rolloutSessionCache: [String: RolloutSessionCacheEntry] = [:]
-    private var rolloutPathByThreadIdCache: [String: String?] = [:]
-    private var usageRepairDidRunThisLaunch = false
-    private var usageBackfillDidRunThisLaunch = false
+    private lazy var source = ActivitySource(
+        root: home.appendingPathComponent(".codex", isDirectory: true),
+        queue: stateQueue, defaults: defaults, onChange: { [weak self] in self?.refreshSoon() }
+    )
+    private lazy var ledger = UsageLedger(url: usageStoreURL)
+    private var lastUsageError: String?
+    private var usageSnapshot: UsageStore?
+    private var lastStats: UsageStats?
+    private var dismissed: [String: Date] = [:]
     private var updateState: UpdateState = .idle
     private var updateInstalledNoticeUntil: Date?
     private var updateCheckInFlight = false
     private var lastUpdateCheck = Date.distantPast
-    private var usageMaintenanceInFlight = false
 #if canImport(Sparkle)
     private var updaterController: SPUStandardUpdaterController?
     private var autoUpdateTestPending = false
@@ -409,20 +214,6 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         case outline
         case solid
         case codex
-    }
-
-    private enum UsageWindow: String {
-        case twentyFourHours
-        case sevenDays
-        case thirtyDays
-        case sixtyDays
-        case all
-    }
-
-    private enum UsageSourceFilter: String {
-        case all
-        case main
-        case subagent
     }
 
     private var maxMenuBarChats: Int {
@@ -443,11 +234,6 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
                 return value
             }
 
-            let oldFrameValue = defaults.integer(forKey: "shimmerCycleFrames")
-            if oldFrameValue > 0 {
-                return max(1.5, min(6.0, TimeInterval(oldFrameValue) / 24.0))
-            }
-
             return 2.5
         }
         set {
@@ -460,8 +246,6 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     private var iconStyle: IconStyle {
         get {
             let raw = defaults.string(forKey: "iconStyle") ?? ""
-            if raw == "filled" || raw == "startupLogo" { return .codex }
-            if raw == "template" { return .solid }
             return IconStyle(rawValue: raw) ?? .outline
         }
         set {
@@ -528,49 +312,11 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         }
     }
 
-    private var activeRolloutStartCache: [String: TimeInterval] {
-        get { defaults.dictionary(forKey: "activeRolloutStartCache") as? [String: TimeInterval] ?? [:] }
-        set { defaults.set(newValue, forKey: "activeRolloutStartCache") }
-    }
-
-    private var taskStartedAtCache: [String: TimeInterval] {
-        get { defaults.dictionary(forKey: "taskStartedAtCache") as? [String: TimeInterval] ?? [:] }
-        set { defaults.set(newValue, forKey: "taskStartedAtCache") }
-    }
-
     private var timer: Timer?
     private var displayTimer: Timer?
     private var animationTimer: Timer?
     private var updateTimer: Timer?
-    private var snapshot = StatusSnapshot(
-        kind: .idle,
-        title: "Codex",
-        detail: "Idle",
-        startedAt: nil,
-        updatedAt: nil,
-        activeItems: []
-    )
-
-    private var clearedCompletedIds: Set<String> {
-        get { Set(defaults.stringArray(forKey: "clearedCompletedIds") ?? []) }
-        set { defaults.set(Array(newValue), forKey: "clearedCompletedIds") }
-    }
-
-    private var sessionIndexPath: String {
-        home.appendingPathComponent(".codex/session_index.jsonl").path
-    }
-
-    private var stateWalPath: String {
-        home.appendingPathComponent(".codex/state_5.sqlite-wal").path
-    }
-
-    private var stateDatabasePath: String {
-        home.appendingPathComponent(".codex/state_5.sqlite").path
-    }
-
-    private var chatProcessesPath: String {
-        home.appendingPathComponent(".codex/process_manager/chat_processes.json").path
-    }
+    private var snapshot = StatusSnapshot(kind: .idle)
 
     private var debugPath: String {
         home.appendingPathComponent(".codex/statusbar/codex-status-debug.json").path
@@ -585,14 +331,9 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         applicationSupportDirectory.appendingPathComponent("usage-store.json")
     }
 
-    private var sessionsRoot: URL {
-        home.appendingPathComponent(".codex/sessions")
-    }
-
     override init() {
         super.init()
         NSApp.setActivationPolicy(.accessory)
-        ensureUsageStoreExists()
 
         statusMenu.delegate = self
         statusBarView.onMenuClick = { [weak self] in self?.showStatusMenu() }
@@ -604,11 +345,13 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         configureUpdater()
         consumeInstalledUpdateMarker()
         render()
-        refresh()
-        runUsageMaintenanceSoon()
+#if !UPDATE_TEST
+        startActivityTracking()
+#endif
         checkForUpdatesIfNeeded(force: false)
         scheduleMidnightUpdateCheck()
 
+#if canImport(Sparkle)
         if Bundle.main.object(forInfoDictionaryKey: "CodexStatusAutoUpdateTest") as? Bool == true {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
                 guard let self else { return }
@@ -619,33 +362,19 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
                 }
             }
         }
+#endif
+    }
 
+    private func startActivityTracking() {
+        defaults.removeObject(forKey: "taskStartedAtCache")
+        defaults.removeObject(forKey: "clearedCompletedIds")
+        refresh()
+        runUsageMaintenanceSoon()
         let timer = Timer(timeInterval: pollInterval, repeats: true) { [weak self] _ in
             self?.refresh()
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
-
-        let displayTimer = Timer(timeInterval: displayInterval, repeats: true) { [weak self] _ in
-            self?.render()
-        }
-        RunLoop.main.add(displayTimer, forMode: .common)
-        self.displayTimer = displayTimer
-
-        let animationTimer = Timer(timeInterval: animationInterval, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            if self.shouldAnimateIcon() {
-                self.renderLogo()
-            }
-        }
-        RunLoop.main.add(animationTimer, forMode: .common)
-        self.animationTimer = animationTimer
-
-        startFileWatchers()
-    }
-
-    deinit {
-        fileWatchers.forEach { $0.cancel() }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -778,15 +507,11 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     }
 
     @objc private func openConversationFromMenu(_ sender: NSMenuItem) {
-        guard let payload = sender.representedObject as? ConversationMenuPayload else {
+        guard let item = sender.representedObject as? ActiveItem else {
             openCodex()
             return
         }
-        openConversation(id: payload.id)
-        if payload.clearsWhenOpened {
-            clearCompleted(id: payload.id)
-        }
-        refresh()
+        openItem(item)
     }
 
     private func showStatusMenu() {
@@ -813,10 +538,10 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
 
         for item in snapshot.activeItems {
             let elapsed: String
-            if let startedAt = item.startedAt, let completedAt = item.completedAt {
-                elapsed = " - \(formatDuration(from: startedAt, to: completedAt))"
+            if let completedAt = item.completedAt {
+                elapsed = " - \(formatDuration(from: item.startedAt, to: completedAt))"
             } else {
-                elapsed = item.startedAt.map { " - \(formatElapsed(since: $0))" } ?? ""
+                elapsed = " - \(formatElapsed(since: item.startedAt))"
             }
 
             let entry = NSMenuItem(
@@ -825,10 +550,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
                 keyEquivalent: ""
             )
             entry.target = self
-            entry.representedObject = ConversationMenuPayload(
-                id: item.id,
-                clearsWhenOpened: item.completedAt != nil
-            )
+            entry.representedObject = item
             conversationMenu.addItem(entry)
         }
 
@@ -837,9 +559,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
 
     private func openItem(_ item: ActiveItem) {
         openConversation(id: item.id)
-        if item.completedAt != nil {
-            clearCompleted(id: item.id)
-        }
+        if let end = item.completedAt, let key = item.turnKey { dismissed[key] = end }
         refresh()
     }
 
@@ -856,25 +576,13 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         openCodex()
     }
 
-    private func clearCompleted(id: String) {
-        var ids = clearedCompletedIds
-        ids.insert(id)
-        clearedCompletedIds = ids
-    }
-
-    @objc private func revealStateFiles() {
-        NSWorkspace.shared.activateFileViewerSelecting([
-            URL(fileURLWithPath: sessionIndexPath),
-            URL(fileURLWithPath: chatProcessesPath)
-        ].filter { FileManager.default.fileExists(atPath: $0.path) })
-    }
-
     @objc private func quit() {
         NSApp.terminate(nil)
     }
 
     @objc private func openSettings() {
         if let settingsWindow {
+            updateSettingsUsageStats()
             settingsWindow.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -971,17 +679,10 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
             content.addSubview(filterButton(title, tag: tag, frame: frame, action: #selector(changeUsageSource(_:))))
         }
 
-        let stats = usageStats(window: usageWindow, source: usageSourceFilter)
         let statsGroup = makeGroup(NSRect(x: 44, y: 510, width: 592, height: 72))
         content.addSubview(statsGroup)
 
         let statTitles = ["Turns completed", "Total active time", "Average duration", "Longest turn"]
-        let statValues = [
-            "\(stats.turnsCompleted)",
-            formatDuration(seconds: stats.totalDurationSeconds),
-            stats.turnsCompleted > 0 ? formatDuration(seconds: stats.averageDurationSeconds) : "0s",
-            stats.turnsCompleted > 0 ? formatDuration(seconds: stats.longestDurationSeconds) : "0s"
-        ]
         let statWidth: CGFloat = statsGroup.bounds.width / 4
         for index in 0..<4 {
             if index > 0 {
@@ -991,7 +692,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
                 statsGroup.addSubview(divider)
             }
 
-            let value = label(statValues[index], size: 16, weight: .regular)
+            let value = label("", size: 16, weight: .regular)
             value.alignment = .center
             value.font = NSFont.monospacedDigitSystemFont(ofSize: 16, weight: .regular)
             value.frame = NSRect(x: statWidth * CGFloat(index), y: 35, width: statWidth, height: 22)
@@ -1003,8 +704,6 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
             title.frame = NSRect(x: statWidth * CGFloat(index), y: 14, width: statWidth, height: 18)
             statsGroup.addSubview(title)
         }
-        updateSettingsFilterStyles(in: content)
-
         let menuSection = label("Menu bar", size: 14, weight: .semibold)
         menuSection.frame = NSRect(x: 44, y: 430, width: 200, height: 20)
         content.addSubview(menuSection)
@@ -1077,6 +776,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
 
         window.contentView = content
         settingsWindow = window
+        updateSettingsUsageStats()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -1131,9 +831,18 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         updateSettingsUsageStats()
     }
 
-    private func updateSettingsUsageStats() {
-        guard let content = settingsWindow?.contentView else { return }
-        let stats = usageStats(window: usageWindow, source: usageSourceFilter)
+    private func updateSettingsUsageStats(passive: Bool = false) {
+        guard let settingsWindow, let content = settingsWindow.contentView,
+              !passive || settingsWindow.isVisible else { return }
+        if !passive { updateSettingsFilterStyles(in: content) }
+        guard let stats = usageSnapshot?.stats(window: usageWindow, source: usageSourceFilter) else {
+            for index in 0..<4 {
+                (content.viewWithTag(2100 + index) as? NSTextField)?.stringValue = "-"
+            }
+            return
+        }
+        guard stats != lastStats else { return }
+        lastStats = stats
         let values = [
             "\(stats.turnsCompleted)",
             formatDuration(seconds: stats.totalDurationSeconds),
@@ -1145,7 +854,6 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
                 field.stringValue = values[index]
             }
         }
-        updateSettingsFilterStyles(in: content)
     }
 
     private func updateSettingsFilterStyles(in content: NSView) {
@@ -1204,62 +912,47 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         }
     }
 
-    private func startFileWatchers() {
-        let paths = [
-            sessionIndexPath,
-            chatProcessesPath,
-            stateDatabasePath,
-            stateWalPath,
-            sessionsRoot.path
-        ]
-        paths.forEach { addFileWatcher(path: $0) }
-    }
-
-    private func addFileWatcher(path: String) {
-        guard FileManager.default.fileExists(atPath: path) else { return }
-        let descriptor = open(path, O_EVTONLY)
-        guard descriptor >= 0 else { return }
-
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: descriptor,
-            eventMask: [.write, .extend, .attrib, .link, .rename, .delete],
-            queue: watchQueue
-        )
-        source.setEventHandler { [weak self] in
-            self?.refreshSoon()
-        }
-        source.setCancelHandler {
-            close(descriptor)
-        }
-        watcherFileDescriptors.append(descriptor)
-        fileWatchers.append(source)
-        source.resume()
-    }
-
+    // Coalesce bursts without pushing the deadline back on every write.
     private func refreshSoon() {
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.refreshWorkItem?.cancel()
-            let workItem = DispatchWorkItem { [weak self] in
+            guard let self, !self.refreshScheduled else { return }
+            self.refreshScheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.refreshScheduled = false
                 self?.refresh()
             }
-            self.refreshWorkItem = workItem
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: workItem)
         }
     }
 
     private func runUsageMaintenanceSoon() {
-        guard !usageMaintenanceInFlight else { return }
-        usageMaintenanceInFlight = true
         stateQueue.asyncAfter(deadline: .now() + 3) { [weak self] in
-            guard let self else { return }
-            let now = Date()
-            self.repairStoredUsageDurationsIfNeeded(now: now)
-            self.backfillRecentUsageIfNeeded(now: now)
+            guard let self, let store = self.ledger.store else { return }
+            let work = self.source.maintenance(store: store, now: Date())
+            DispatchQueue.global(qos: .background).async {
+                let rows = work.run()
+                self.stateQueue.async {
+                    self.record(rows, now: Date(), recovering: store)
+                }
+            }
+        }
+    }
+
+    private func record(_ rows: [UsageSession], now: Date, recovering baseline: UsageStore? = nil) {
+        let revision = ledger.revision
+        do {
+            try ledger.record(rows, now: now, recovering: baseline)
+            lastUsageError = nil
+            guard revision != ledger.revision else { return }
+            let store = ledger.store
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.usageMaintenanceInFlight = false
-                self.updateSettingsUsageStats()
+                self?.usageSnapshot = store
+                self?.updateSettingsUsageStats(passive: true)
+            }
+        } catch {
+            let message = error.localizedDescription
+            if lastUsageError != message {
+                lastUsageError = message
+                NSLog("Codex Status could not update activity: %@", message)
             }
         }
     }
@@ -1271,636 +964,65 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         }
         pendingRefresh = false
         refreshInFlight = true
-
+        let now = Date()
+        dismissed = dismissed.filter { now.timeIntervalSince($0.value) < 10 }
+        let cleared = dismissed
         stateQueue.async { [weak self] in
             guard let self else { return }
-            let nextSnapshot = self.buildSnapshot()
-
+            let running = self.cachedIsCodexRunning(now: now)
+            let (next, rows) = self.source.snapshot(now: now, codexRunning: running, dismissed: cleared,
+                                                    isAlive: self.isProcessAlive)
+            if self.debugLoggingEnabled {
+                self.writeDebug(codexRunning: running, selected: next.debugSummary)
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.updateCompletionAnimation(previous: self.snapshot, next: nextSnapshot)
-                self.snapshot = nextSnapshot
                 self.refreshInFlight = false
-                self.render()
-                self.updateSettingsUsageStats()
-                if self.pendingRefresh {
-                    self.refreshSoon()
+                if self.snapshot.kind != next.kind || self.snapshot.activeItems != next.activeItems {
+                    self.snapshot = next
+                    self.render()
                 }
+                self.updateSettingsUsageStats(passive: true)
+                if self.pendingRefresh { self.refreshSoon() }
             }
+            self.record(rows, now: now)
         }
     }
 
-    private func updateCompletionAnimation(previous: StatusSnapshot, next: StatusSnapshot) {
-        let completedIds = Set(next.activeItems.filter { $0.completedAt != nil }.map(\.id))
-        let newlyCompletedIds = completedIds.subtracting(lastCompletedIds)
-        if !newlyCompletedIds.isEmpty || (previous.kind == .command && next.kind == .completed) {
-            completedAnimationStart = Date()
-        }
-        lastCompletedIds = completedIds
-    }
-
-    private func recordUsage(for rollouts: [RolloutSession], now: Date) {
-        let completed = rollouts.filter { rollout in
-            guard let startedAt = rollout.turnStartedAt,
-                  let completedAt = rollout.turnCompletedAt else { return false }
-            return completedAt >= startedAt && completedAt.timeIntervalSince(startedAt) >= 5
-        }
-        guard !completed.isEmpty else { return }
-
-        var store = readUsageStore(now: now)
-        var keys = Set(store.recordedKeys)
-        var changed = false
-        for rollout in completed {
-            guard let startedAt = rollout.turnStartedAt,
-                  let completedAt = rollout.turnCompletedAt else { continue }
-            guard completedAt >= store.trackingStartedAt else { continue }
-            let duration = max(0, Int(completedAt.timeIntervalSince(startedAt)))
-            let key = usageDedupeKey(for: rollout, startedAt: startedAt, completedAt: completedAt, duration: duration)
-            let sourceType = normalizedSourceType(rollout.threadSource)
-            let session = UsageSession(
-                dedupeKey: key,
-                threadId: rollout.id,
-                turnId: rollout.turnId,
-                sourceType: sourceType,
-                startedAt: startedAt,
-                completedAt: completedAt,
-                durationSeconds: duration,
-                completionReason: rollout.turnCompletionReason ?? "unknown",
-                observedFirstAt: now,
-                observedLastAt: now,
-                appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
-            )
-            if let existingIndex = store.sessions.firstIndex(where: { $0.dedupeKey == key }) {
-                let existing = store.sessions[existingIndex]
-                if shouldReplaceUsageSession(existing, with: session) {
-                    store.sessions[existingIndex] = UsageSession(
-                        dedupeKey: existing.dedupeKey,
-                        threadId: session.threadId,
-                        turnId: session.turnId,
-                        sourceType: session.sourceType,
-                        startedAt: session.startedAt,
-                        completedAt: session.completedAt,
-                        durationSeconds: session.durationSeconds,
-                        completionReason: session.completionReason,
-                        observedFirstAt: existing.observedFirstAt,
-                        observedLastAt: now,
-                        appVersion: session.appVersion
-                    )
-                    changed = true
-                }
-            } else {
-                keys.insert(key)
-                store.sessions.append(session)
-                changed = true
+    private func updateRenderTimers() {
+        let animate = snapshot.kind == .command
+        if animate && animationTimer == nil {
+            let timer = Timer(timeInterval: animationInterval, repeats: true) { [weak self] _ in
+                guard let self, self.shouldAnimateIcon() else { return }
+                self.renderLogo()
             }
+            RunLoop.main.add(timer, forMode: .common)
+            animationTimer = timer
+        } else if !animate {
+            animationTimer?.invalidate()
+            animationTimer = nil
         }
 
-        guard changed else { return }
-        store.recordedKeys = Array(keys.union(store.sessions.map(\.dedupeKey)))
-        compactUsageStore(&store, now: now)
-        rebuildDailyRollups(in: &store)
-        writeUsageStore(store)
-    }
-
-    private func shouldReplaceUsageSession(_ existing: UsageSession, with candidate: UsageSession) -> Bool {
-        candidate.durationSeconds > existing.durationSeconds
-            || candidate.startedAt < existing.startedAt
-            || candidate.completedAt != existing.completedAt
-            || candidate.sourceType != existing.sourceType
-            || candidate.completionReason != existing.completionReason
-    }
-
-    private func repairStoredUsageDurationsIfNeeded(now: Date) {
-        guard !usageRepairDidRunThisLaunch else { return }
-        usageRepairDidRunThisLaunch = true
-
-        var store = readUsageStore(now: now)
-        let candidates = store.sessions
-            .filter { $0.turnId != nil }
-            .sorted { lhs, rhs in
-                if lhs.durationSeconds == rhs.durationSeconds {
-                    return lhs.completedAt > rhs.completedAt
-                }
-                return lhs.durationSeconds > rhs.durationSeconds
-            }
-            .prefix(16)
-
-        var changed = false
-        for session in candidates {
-            guard let turnId = session.turnId,
-                  let sessionIndex = store.sessions.firstIndex(where: { $0.dedupeKey == session.dedupeKey }),
-                  let path = rolloutPath(forThreadId: session.threadId) else { continue }
-            let url = URL(fileURLWithPath: path)
-            guard let startedAt = readTaskStartedAt(in: url, turnId: turnId),
-                  startedAt < session.startedAt else { continue }
-            let duration = max(0, Int(session.completedAt.timeIntervalSince(startedAt)))
-            guard duration > session.durationSeconds else { continue }
-            store.sessions[sessionIndex] = UsageSession(
-                dedupeKey: session.dedupeKey,
-                threadId: session.threadId,
-                turnId: session.turnId,
-                sourceType: session.sourceType,
-                startedAt: startedAt,
-                completedAt: session.completedAt,
-                durationSeconds: duration,
-                completionReason: session.completionReason,
-                observedFirstAt: session.observedFirstAt,
-                observedLastAt: now,
-                appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? session.appVersion
-            )
-            changed = true
+        let ticking = (animate && showTimerStrip) || isShowingInstalledUpdateNotice || showsUpdateBadge()
+        if ticking && displayTimer == nil {
+            let timer = Timer(timeInterval: displayInterval, repeats: true) { [weak self] _ in self?.render() }
+            RunLoop.main.add(timer, forMode: .common)
+            displayTimer = timer
+        } else if !ticking {
+            displayTimer?.invalidate()
+            displayTimer = nil
         }
-
-        guard changed else { return }
-        store.recordedKeys = Array(Set(store.sessions.map(\.dedupeKey)))
-        compactUsageStore(&store, now: now)
-        rebuildDailyRollups(in: &store)
-        writeUsageStore(store)
-    }
-
-    private func backfillRecentUsageIfNeeded(now: Date) {
-        guard !usageBackfillDidRunThisLaunch else { return }
-        usageBackfillDidRunThisLaunch = true
-
-        let urls = recentRolloutURLsForUsageBackfill(now: now)
-        guard !urls.isEmpty else { return }
-
-        var store = readUsageStore(now: now)
-        var changed = false
-        for url in urls {
-            for record in readCompletedTurnsForUsageBackfill(at: url) {
-                guard record.completedAt >= store.trackingStartedAt,
-                      record.completedAt >= record.startedAt,
-                      record.completedAt.timeIntervalSince(record.startedAt) >= 5 else { continue }
-                changed = upsertUsageRecord(record, in: &store, now: now) || changed
-            }
-        }
-
-        guard changed else { return }
-        store.recordedKeys = Array(Set(store.sessions.map(\.dedupeKey)))
-        compactUsageStore(&store, now: now)
-        rebuildDailyRollups(in: &store)
-        writeUsageStore(store)
-    }
-
-    private func recentRolloutURLsForUsageBackfill(now: Date) -> [URL] {
-        let cutoff = now.addingTimeInterval(-usageBackfillWindow)
-        let candidates = (FileManager.default.enumerator(
-            at: sessionsRoot,
-            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        )?.compactMap { $0 as? URL }) ?? []
-
-        var selected: [(url: URL, updatedAt: Date, size: UInt64)] = []
-        for url in candidates where url.pathExtension == "jsonl" {
-            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]),
-                  values.isRegularFile == true,
-                  let updatedAt = values.contentModificationDate,
-                  updatedAt >= cutoff else { continue }
-            selected.append((url, updatedAt, UInt64(values.fileSize ?? 0)))
-        }
-
-        var totalBytes: UInt64 = 0
-        var urls: [URL] = []
-        for candidate in selected.sorted(by: { $0.updatedAt > $1.updatedAt }) {
-            guard urls.count < usageBackfillMaxFiles else { break }
-            guard totalBytes + candidate.size <= usageBackfillMaxBytes || urls.isEmpty else { break }
-            urls.append(candidate.url)
-            totalBytes += candidate.size
-        }
-        return urls
-    }
-
-    private func readCompletedTurnsForUsageBackfill(at url: URL) -> [CompletedTurnRecord] {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
-        defer { try? handle.close() }
-
-        var threadId: String?
-        var sourceType = "main"
-        var startedAtByTurnId: [String: Date] = [:]
-        var completed: [CompletedTurnRecord] = []
-
-        processJSONLines(from: handle) { obj in
-            guard let type = obj["type"] as? String else { return }
-            let timestamp = (obj["timestamp"] as? String).flatMap { ISO8601DateFormatter.codexAny.date(from: $0) }
-
-            if type == "session_meta",
-               let payload = obj["payload"] as? [String: Any] {
-                threadId = payload["id"] as? String ?? threadId
-                sourceType = normalizedSourceType(payload["thread_source"] as? String)
-                return
-            }
-
-            guard let payload = obj["payload"] as? [String: Any] else { return }
-            if type == "event_msg",
-               payload["type"] as? String == "task_started",
-               let turnId = payload["turn_id"] as? String,
-               let timestamp {
-                startedAtByTurnId[turnId] = min(startedAtByTurnId[turnId] ?? timestamp, timestamp)
-            } else if type == "event_msg",
-                      payload["type"] as? String == "task_complete",
-                      let turnId = payload["turn_id"] as? String,
-                      let threadId,
-                      let startedAt = startedAtByTurnId[turnId],
-                      let completedAt = completedAt(from: payload, fallback: timestamp) {
-                completed.append(CompletedTurnRecord(
-                    threadId: threadId,
-                    turnId: turnId,
-                    path: url.path,
-                    sourceType: sourceType,
-                    startedAt: startedAt,
-                    completedAt: completedAt,
-                    completionReason: "completed"
-                ))
-            } else if type == "event_msg",
-                      let threadId,
-                      let turnId = abortedTurnId(from: payload, fallback: nil),
-                      let startedAt = startedAtByTurnId[turnId],
-                      let completedAt = timestamp {
-                completed.append(CompletedTurnRecord(
-                    threadId: threadId,
-                    turnId: turnId,
-                    path: url.path,
-                    sourceType: sourceType,
-                    startedAt: startedAt,
-                    completedAt: completedAt,
-                    completionReason: "stopped"
-                ))
-            }
-        }
-
-        return completed
-    }
-
-    private func processJSONLines(from handle: FileHandle, _ visit: ([String: Any]) -> Void) {
-        let newline = Data([0x0A])
-        var buffer = Data()
-
-        while true {
-            guard let chunk = try? handle.read(upToCount: 256 * 1024), !chunk.isEmpty else { break }
-            buffer.append(chunk)
-
-            while let range = buffer.firstRange(of: newline) {
-                let lineData = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
-                buffer.removeSubrange(buffer.startIndex..<range.upperBound)
-                guard !lineData.isEmpty,
-                      let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else { continue }
-                visit(obj)
-            }
-        }
-
-        guard !buffer.isEmpty,
-              let obj = try? JSONSerialization.jsonObject(with: buffer) as? [String: Any] else { return }
-        visit(obj)
-    }
-
-    private func upsertUsageRecord(_ record: CompletedTurnRecord, in store: inout UsageStore, now: Date) -> Bool {
-        let duration = max(0, Int(record.completedAt.timeIntervalSince(record.startedAt)))
-        let key = "\(record.threadId)#\(record.turnId)"
-        let session = UsageSession(
-            dedupeKey: key,
-            threadId: record.threadId,
-            turnId: record.turnId,
-            sourceType: record.sourceType,
-            startedAt: record.startedAt,
-            completedAt: record.completedAt,
-            durationSeconds: duration,
-            completionReason: record.completionReason,
-            observedFirstAt: now,
-            observedLastAt: now,
-            appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
-        )
-
-        if let existingIndex = store.sessions.firstIndex(where: { $0.dedupeKey == key }) {
-            let existing = store.sessions[existingIndex]
-            let correctedSession = UsageSession(
-                dedupeKey: session.dedupeKey,
-                threadId: session.threadId,
-                turnId: session.turnId,
-                sourceType: existing.sourceType,
-                startedAt: session.startedAt,
-                completedAt: session.completedAt,
-                durationSeconds: session.durationSeconds,
-                completionReason: session.completionReason,
-                observedFirstAt: session.observedFirstAt,
-                observedLastAt: session.observedLastAt,
-                appVersion: session.appVersion
-            )
-            guard shouldReplaceUsageSession(existing, with: correctedSession) else { return false }
-            store.sessions[existingIndex] = UsageSession(
-                dedupeKey: existing.dedupeKey,
-                threadId: correctedSession.threadId,
-                turnId: correctedSession.turnId,
-                sourceType: correctedSession.sourceType,
-                startedAt: correctedSession.startedAt,
-                completedAt: correctedSession.completedAt,
-                durationSeconds: correctedSession.durationSeconds,
-                completionReason: correctedSession.completionReason,
-                observedFirstAt: existing.observedFirstAt,
-                observedLastAt: now,
-                appVersion: correctedSession.appVersion
-            )
-            return true
-        }
-
-        store.sessions.append(session)
-        return true
-    }
-
-    private func usageDedupeKey(for rollout: RolloutSession, startedAt: Date, completedAt: Date, duration: Int) -> String {
-        if let turnId = rollout.turnId {
-            return "\(rollout.id)#\(turnId)"
-        }
-        return "\(rollout.id)#\(Int(startedAt.timeIntervalSince1970))#\(Int(completedAt.timeIntervalSince1970))#\(duration)"
-    }
-
-    private func normalizedSourceType(_ raw: String?) -> String {
-        raw == "subagent" ? "subagent" : "main"
-    }
-
-    private func upsertDailyRollup(for session: UsageSession, in store: inout UsageStore) {
-        let key = dayKey(for: session.completedAt)
-        if let index = store.dailyRollups.firstIndex(where: { $0.date == key && $0.sourceType == session.sourceType }) {
-            store.dailyRollups[index].sessionsCount += 1
-            store.dailyRollups[index].totalDurationSeconds += session.durationSeconds
-            store.dailyRollups[index].maxDurationSeconds = max(store.dailyRollups[index].maxDurationSeconds, session.durationSeconds)
-        } else {
-            store.dailyRollups.append(DailyUsageRollup(
-                date: key,
-                sourceType: session.sourceType,
-                sessionsCount: 1,
-                totalDurationSeconds: session.durationSeconds,
-                maxDurationSeconds: session.durationSeconds
-            ))
-        }
-    }
-
-    private func rebuildDailyRollups(in store: inout UsageStore) {
-        store.dailyRollups = []
-        for session in store.sessions {
-            upsertDailyRollup(for: session, in: &store)
-        }
-    }
-
-    private func readUsageStore(now: Date = Date()) -> UsageStore {
-        guard let data = try? Data(contentsOf: usageStoreURL),
-              let store = try? JSONDecoder().decode(UsageStore.self, from: data) else {
-            return UsageStore(trackingStartedAt: now, recordedKeys: [], sessions: [], dailyRollups: [])
-        }
-        return store
-    }
-
-    private func ensureUsageStoreExists() {
-        guard !FileManager.default.fileExists(atPath: usageStoreURL.path) else { return }
-        writeUsageStore(UsageStore(trackingStartedAt: Date(), recordedKeys: [], sessions: [], dailyRollups: []))
-    }
-
-    private func writeUsageStore(_ store: UsageStore) {
-        do {
-            try FileManager.default.createDirectory(at: applicationSupportDirectory, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(store)
-            try data.write(to: usageStoreURL, options: [.atomic])
-        } catch {
-            NSLog("Codex Status usage store write failed: \(error.localizedDescription)")
-        }
-    }
-
-    private func compactUsageStore(_ store: inout UsageStore, now: Date) {
-        let cutoff = now.addingTimeInterval(-60 * 24 * 60 * 60)
-        store.sessions = store.sessions.filter { $0.completedAt >= cutoff }
-        let recentKeys = Set(store.sessions.map(\.dedupeKey))
-        store.recordedKeys = store.recordedKeys.filter { recentKeys.contains($0) }
-        store.dailyRollups.sort {
-            if $0.date == $1.date { return $0.sourceType < $1.sourceType }
-            return $0.date < $1.date
-        }
-    }
-
-    private func usageStats(window: UsageWindow, source: UsageSourceFilter, now: Date = Date()) -> UsageStats {
-        var store = readUsageStore(now: now)
-        compactUsageStore(&store, now: now)
-        if window == .twentyFourHours {
-            let cutoff = now.addingTimeInterval(-24 * 60 * 60)
-            let sessions = store.sessions.filter { session in
-                usageSourceMatches(session.sourceType, filter: source)
-                    && session.completedAt >= cutoff
-                    && session.completedAt <= now
-            }
-            let total = sessions.reduce(0) { $0 + $1.durationSeconds }
-            return UsageStats(
-                turnsCompleted: sessions.count,
-                totalDurationSeconds: total,
-                averageDurationSeconds: sessions.isEmpty ? 0 : total / sessions.count,
-                longestDurationSeconds: sessions.map(\.durationSeconds).max() ?? 0,
-                trackingStartedAt: store.dailyRollups.isEmpty && store.sessions.isEmpty ? nil : store.trackingStartedAt
-            )
-        }
-        let rows = store.dailyRollups.filter { rollup in
-            usageSourceMatches(rollup.sourceType, filter: source) && usageDateMatches(rollup.date, window: window, now: now)
-        }
-        let count = rows.reduce(0) { $0 + $1.sessionsCount }
-        let total = rows.reduce(0) { $0 + $1.totalDurationSeconds }
-        let longest = rows.map(\.maxDurationSeconds).max() ?? 0
-        return UsageStats(
-            turnsCompleted: count,
-            totalDurationSeconds: total,
-            averageDurationSeconds: count > 0 ? total / count : 0,
-            longestDurationSeconds: longest,
-            trackingStartedAt: store.dailyRollups.isEmpty && store.sessions.isEmpty ? nil : store.trackingStartedAt
-        )
-    }
-
-    private func usageSourceMatches(_ sourceType: String, filter: UsageSourceFilter) -> Bool {
-        switch filter {
-        case .all:
-            return true
-        case .main:
-            return sourceType == "main"
-        case .subagent:
-            return sourceType == "subagent"
-        }
-    }
-
-    private func usageDateMatches(_ day: String, window: UsageWindow, now: Date) -> Bool {
-        guard window != .all else { return true }
-        let days: Int
-        switch window {
-        case .twentyFourHours:
-            days = 1
-        case .sevenDays:
-            days = 7
-        case .thirtyDays:
-            days = 30
-        case .sixtyDays:
-            days = 60
-        case .all:
-            days = 0
-        }
-        let cutoff = Calendar.current.startOfDay(for: now.addingTimeInterval(TimeInterval(-(days - 1) * 24 * 60 * 60)))
-        return day >= dayKey(for: cutoff)
-    }
-
-    private func dayKey(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .current
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
-    }
-
-    private func buildSnapshot() -> StatusSnapshot {
-        let now = Date()
-        let codexRunning = cachedIsCodexRunning(now: now)
-        let sessions = readRecentSessions(limit: 60)
-        let sessionTitles = readSessionTitleIndex()
-        let rolloutSessions = readRecentRolloutSessions(titleIndex: sessionTitles)
-        recordUsage(for: rolloutSessions, now: now)
-        let terminalCommandCutoffs = rolloutSessions.reduce(into: [String: Date]()) { cutoffs, rollout in
-            guard rollout.hasTurnState, !rollout.isTurnActive else { return }
-            let cutoff = rollout.turnCompletedAt ?? rollout.updatedAt
-            cutoffs[rollout.id] = max(cutoffs[rollout.id] ?? cutoff, cutoff)
-        }
-        let liveCommands = readChatProcesses().filter { command in
-            guard let pid = command.osPid, isProcessAlive(pid: pid) else { return false }
-            let startedAt = Date(timeIntervalSince1970: command.startedAtMs / 1000)
-            if let terminalCutoff = terminalCommandCutoffs[command.conversationId], startedAt <= terminalCutoff {
-                return false
-            }
-            return now.timeIntervalSince(startedAt) < staleCommandWindow
-        }
-
-        let activeRollouts = rolloutSessions.filter { rollout in
-            if rollout.isTurnActive, let startedAt = rollout.turnStartedAt {
-                return now.timeIntervalSince(startedAt) < activeTurnStaleWindow
-            }
-            if rollout.hasTurnState {
-                return false
-            }
-            return now.timeIntervalSince(rollout.updatedAt) < activeWriteWindow
-        }.sorted {
-            ($0.turnStartedAt ?? $0.updatedAt) < ($1.turnStartedAt ?? $1.updatedAt)
-        }
-        if !activeRollouts.isEmpty || !liveCommands.isEmpty {
-            let activeRolloutIds = Set(activeRollouts.map(\.id))
-            pruneActiveRolloutStartCache(keeping: activeRolloutIds)
-
-            let rolloutItems = activeRollouts.map { rollout in
-                let detectedStartedAt = rollout.turnStartedAt ?? rollout.updatedAt
-                return ActiveItem(
-                    id: rollout.id,
-                    title: rollout.title ?? URL(fileURLWithPath: rollout.cwd ?? rollout.path).lastPathComponent,
-                    detail: rollout.cwd ?? "Agent turn active",
-                    pid: nil,
-                    startedAt: persistedActiveStart(for: rollout.id, detected: detectedStartedAt),
-                    completedAt: nil
-                )
-            }
-            let commandItems = liveCommands
-                .filter { !activeRolloutIds.contains($0.conversationId) }
-                .sorted { $0.startedAtMs < $1.startedAtMs }
-                .map { command in
-                    ActiveItem(
-                        id: command.conversationId,
-                        title: commandTitle(for: command, titleIndex: sessionTitles),
-                        detail: command.command,
-                        pid: command.osPid,
-                        startedAt: Date(timeIntervalSince1970: command.startedAtMs / 1000),
-                        completedAt: nil
-                    )
-                }
-            let activeItems = (rolloutItems + commandItems).sorted {
-                ($0.startedAt ?? .distantFuture) < ($1.startedAt ?? .distantFuture)
-            }
-            let primary = activeItems.first!
-            let title = activeItems.count > 1 ? "\(activeItems.count) Codex conversations" : "Codex: \(primary.title)"
-            writeDebug(codexRunning: codexRunning, selected: "active:\(activeItems.map(\.title).joined(separator: ",")) rollouts=\(rolloutSessions.count) liveCommands=\(liveCommands.count)")
-            return StatusSnapshot(
-                kind: .command,
-                title: title,
-                detail: primary.detail,
-                startedAt: activeItems.compactMap(\.startedAt).min(),
-                updatedAt: liveCommands.compactMap { $0.updatedAtMs.map { Date(timeIntervalSince1970: $0 / 1000) } }.max(),
-                activeItems: activeItems
-            )
-        }
-
-        pruneActiveRolloutStartCache(keeping: [])
-
-        let clearedIds = clearedCompletedIds
-        let completedRollouts = rolloutSessions.filter { rollout in
-            guard !clearedIds.contains(rollout.id),
-                  let startedAt = rollout.turnStartedAt,
-                  let completedAt = rollout.turnCompletedAt else { return false }
-            let duration = completedAt.timeIntervalSince(startedAt)
-            let qualifies = rollout.threadSource != "subagent" && duration >= completedFinishMinimum
-            return qualifies && now.timeIntervalSince(completedAt) < completedRetentionWindow
-        }.sorted {
-            ($0.turnCompletedAt ?? $0.updatedAt) > ($1.turnCompletedAt ?? $1.updatedAt)
-        }
-        if !completedRollouts.isEmpty {
-            let completedItems = completedRollouts.map { rollout in
-                ActiveItem(
-                    id: rollout.id,
-                    title: rollout.title ?? URL(fileURLWithPath: rollout.cwd ?? rollout.path).lastPathComponent,
-                    detail: rollout.cwd ?? "Agent turn completed",
-                    pid: nil,
-                    startedAt: rollout.turnStartedAt,
-                    completedAt: rollout.turnCompletedAt
-                )
-            }
-            writeDebug(codexRunning: codexRunning, selected: "completed:\(completedItems.map(\.title).joined(separator: ",")) rollouts=\(rolloutSessions.count)")
-            return StatusSnapshot(
-                kind: .completed,
-                title: completedItems.count > 1 ? "\(completedItems.count) completed Codex conversations" : "Completed: \(completedItems[0].title)",
-                detail: "Click a completed conversation to clear it",
-                startedAt: completedItems.compactMap(\.startedAt).min(),
-                updatedAt: completedRollouts.compactMap(\.turnCompletedAt).max(),
-                activeItems: completedItems
-            )
-        }
-
-        if codexRunning {
-            writeDebug(codexRunning: codexRunning, selected: "running rollouts=\(rolloutSessions.count)")
-            return StatusSnapshot(
-                kind: .running,
-                title: "Codex",
-                detail: "No active chats",
-                startedAt: nil,
-                updatedAt: sessions.first?.updatedAt,
-                activeItems: []
-            )
-        }
-
-        writeDebug(codexRunning: codexRunning, selected: "idle")
-        return StatusSnapshot(
-            kind: .idle,
-            title: "Codex",
-            detail: "No active chats",
-            startedAt: nil,
-            updatedAt: sessions.first?.updatedAt,
-            activeItems: []
-        )
     }
 
     private func render() {
+        updateRenderTimers()
         let icon = currentStatusIcon()
         let segments = (showTimerStrip || isShowingInstalledUpdateNotice) ? statusBarSegments() : []
-        let segmentsKey = statusBarSegmentsKey(segments)
-        let badge = showsUpdateBadge()
-        let renderKey = "\(segmentsKey)|update:\(badge ? "1" : "0")"
-
-        if renderKey != lastRenderedSegmentsKey {
-            statusBarView.configure(icon: icon, segments: segments, font: textFont, showsUpdateBadge: badge)
-            let width = ceil(statusBarView.intrinsicContentSize.width)
-            statusItem.length = max(26, width)
-            statusBarView.frame = NSRect(x: 0, y: 0, width: statusItem.length, height: 22)
-            lastRenderedSegmentsKey = renderKey
-        } else {
-            statusBarView.updateIcon(icon, showsUpdateBadge: badge)
-        }
+        statusBarView.configure(icon: icon, segments: segments, font: textFont, showsUpdateBadge: showsUpdateBadge())
+        let width = max(26, ceil(statusBarView.intrinsicContentSize.width))
+        if statusItem.length != width { statusItem.length = width }
+        let size = NSSize(width: width, height: 22)
+        if statusBarView.frame.size != size { statusBarView.setFrameSize(size) }
     }
 
     private func showsUpdateBadge() -> Bool {
@@ -1911,13 +1033,7 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     }
 
     private func shouldAnimateIcon() -> Bool {
-        if isShowingInstalledUpdateNotice {
-            return false
-        }
-        if snapshot.kind == .command {
-            return true
-        }
-        return false
+        snapshot.kind == .command && !isShowingInstalledUpdateNotice
     }
 
     private func renderLogo() {
@@ -1927,9 +1043,10 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     private func currentStatusIcon() -> NSImage? {
         let (color, colorKey) = statusIconColor()
         let phase = currentShimmerPhase()
-        let phaseBucket = shouldAnimateIcon() ? Int((phase * 120).rounded(.down)) : 0
-        let cadenceKey = String(format: "%.2f", shimmerCycleSeconds)
-        let iconKey = "\(iconStyle.rawValue)|\(colorKey)|\(phaseBucket)|\(cadenceKey)"
+        // The sweep has moved entirely beyond the icon by phase 0.50.
+        // Reuse the still image so AppKit needn't replicate identical frames.
+        let phaseBucket = (0.08..<0.50).contains(phase) ? Int((phase * 120).rounded(.down)) : 0
+        let iconKey = "\(iconStyle.rawValue)|\(colorKey)|\(phaseBucket)"
         if iconKey == lastRenderedIconKey, let cachedStatusIcon {
             return cachedStatusIcon
         }
@@ -2019,31 +1136,13 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         return segments
     }
 
-    private func statusBarSegmentsKey(_ segments: [StatusBarContentView.Segment]) -> String {
-        segments.map { segment in
-            [
-                segment.title,
-                segment.item?.id ?? "",
-                segment.completed ? "1" : "0",
-                segment.updated ? "1" : "0",
-                segment.opensCodex ? "1" : "0",
-                segment.opensMenu ? "1" : "0"
-            ].joined(separator: "\u{1f}")
-        }.joined(separator: "\u{1e}")
-    }
-
     private func menuBarTimerEntries() -> [(title: String, item: ActiveItem?, completed: Bool, opensCodex: Bool, opensMenu: Bool)] {
         switch snapshot.kind {
         case .command:
-            if !snapshot.activeItems.isEmpty {
-                return timerEntries(for: snapshot.activeItems, completed: false)
-            }
-            return [(snapshot.startedAt.map { formatElapsed(since: $0) } ?? "active", nil, false, false, true)]
+            return timerEntries(for: snapshot.activeItems, completed: false)
         case .completed:
             return timerEntries(for: snapshot.activeItems, completed: true)
-        case .running:
-            return [("No active chats", nil, false, true, false)]
-        case .idle:
+        case .running, .idle:
             return [("No active chats", nil, false, true, false)]
         }
     }
@@ -2051,11 +1150,11 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     private func timerEntries(for items: [ActiveItem], completed: Bool) -> [(title: String, item: ActiveItem?, completed: Bool, opensCodex: Bool, opensMenu: Bool)] {
         let visibleLimit = max(1, maxMenuBarChats)
         return items.prefix(visibleLimit).map { item -> (title: String, item: ActiveItem?, completed: Bool, opensCodex: Bool, opensMenu: Bool) in
-            if completed, let startedAt = item.startedAt, let completedAt = item.completedAt {
-                return (formatDuration(from: startedAt, to: completedAt), item, true, false, false)
+            if completed, let completedAt = item.completedAt {
+                return (formatDuration(from: item.startedAt, to: completedAt), item, true, false, false)
             }
 
-            return (item.startedAt.map { formatElapsed(since: $0) } ?? "active", item, false, false, false)
+            return (formatElapsed(since: item.startedAt), item, false, false, false)
         }
     }
 
@@ -2121,559 +1220,6 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         return image
     }
 
-    private func readRecentSessions(limit: Int) -> [SessionIndexEntry] {
-        guard let handle = FileHandle(forReadingAtPath: sessionIndexPath) else { return [] }
-        defer { try? handle.close() }
-
-        let size = (try? handle.seekToEnd()) ?? 0
-        let chunkSize: UInt64 = 128 * 1024
-        try? handle.seek(toOffset: size > chunkSize ? size - chunkSize : 0)
-
-        guard let data = try? handle.readToEnd(),
-              let content = String(data: data, encoding: .utf8) else { return [] }
-
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let container = try decoder.singleValueContainer()
-            let raw = try container.decode(String.self)
-            if let date = ISO8601DateFormatter.codex.date(from: raw) {
-                return date
-            }
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid date: \(raw)")
-        }
-
-        return content
-            .split(separator: "\n")
-            .suffix(limit)
-            .compactMap { line -> SessionIndexEntry? in
-                guard let lineData = String(line).data(using: .utf8) else { return nil }
-                return try? decoder.decode(SessionIndexEntry.self, from: lineData)
-            }
-            .sorted { $0.updatedAt > $1.updatedAt }
-    }
-
-    private func readChatProcesses() -> [ChatProcess] {
-        guard let data = FileManager.default.contents(atPath: chatProcessesPath) else { return [] }
-        return (try? JSONDecoder().decode([ChatProcess].self, from: data)) ?? []
-    }
-
-    private func readRecentRolloutSessions(titleIndex: [String: String]) -> [RolloutSession] {
-        var sessionsById: [String: RolloutSession] = [:]
-        var indexedPaths = Set<String>()
-
-        readRecentThreadIndexEntries()
-            .compactMap { entry -> RolloutSession? in
-                indexedPaths.insert(entry.rolloutPath)
-                return readRolloutSession(from: entry, titleIndex: titleIndex)
-            }
-            .forEach { session in
-                sessionsById[session.id] = session
-            }
-
-        let discoveredSessions = readRecentRolloutFiles(excluding: indexedPaths, titleIndex: titleIndex)
-        for session in discoveredSessions {
-            if let existing = sessionsById[session.id] {
-                sessionsById[session.id] = mergeRolloutSession(existing, with: session)
-            } else {
-                sessionsById[session.id] = session
-            }
-        }
-
-        return sessionsById.values.sorted { $0.updatedAt > $1.updatedAt }
-    }
-
-    private func readRecentRolloutFiles(excluding indexedPaths: Set<String>, titleIndex: [String: String]) -> [RolloutSession] {
-        let candidateURLs = (FileManager.default.enumerator(
-            at: sessionsRoot,
-            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        )?.compactMap { $0 as? URL }) ?? []
-
-        return candidateURLs
-            .filter { $0.pathExtension == "jsonl" && !indexedPaths.contains($0.path) }
-            .compactMap { url -> RolloutSession? in
-                guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey]),
-                      let updatedAt = values.contentModificationDate,
-                      Date().timeIntervalSince(updatedAt) < activeTurnStaleWindow else { return nil }
-                return readRolloutSession(at: url, updatedAt: updatedAt, titleIndex: titleIndex)
-            }
-            .sorted { $0.updatedAt > $1.updatedAt }
-    }
-
-    private func mergeRolloutSession(_ primary: RolloutSession, with discovered: RolloutSession) -> RolloutSession {
-        let preferDiscoveredTurnState = discovered.turnId != nil || discovered.hasTurnState
-        return RolloutSession(
-            id: primary.id,
-            title: primary.title ?? discovered.title,
-            cwd: primary.cwd ?? discovered.cwd,
-            path: primary.path,
-            threadSource: primary.threadSource ?? discovered.threadSource,
-            updatedAt: max(primary.updatedAt, discovered.updatedAt),
-            turnId: preferDiscoveredTurnState ? discovered.turnId : primary.turnId,
-            turnStartedAt: preferDiscoveredTurnState ? discovered.turnStartedAt : primary.turnStartedAt,
-            turnCompletedAt: preferDiscoveredTurnState ? discovered.turnCompletedAt : primary.turnCompletedAt,
-            turnCompletionReason: preferDiscoveredTurnState ? discovered.turnCompletionReason : primary.turnCompletionReason,
-            isTurnActive: preferDiscoveredTurnState ? discovered.isTurnActive : primary.isTurnActive,
-            hasTurnState: preferDiscoveredTurnState ? discovered.hasTurnState : primary.hasTurnState
-        )
-    }
-
-    private func readRecentThreadIndexEntries() -> [ThreadIndexEntry] {
-        guard FileManager.default.fileExists(atPath: stateDatabasePath) else { return [] }
-
-        let cutoffMs = (Date().timeIntervalSince1970 - activeTurnStaleWindow) * 1000
-        let query = """
-        select
-          id,
-          rollout_path,
-          max(coalesce(updated_at_ms, 0), coalesce(recency_at_ms, 0)) as touched_at_ms,
-          title,
-          cwd,
-          thread_source
-        from threads
-        where rollout_path is not null
-          and rollout_path <> ''
-          and max(coalesce(updated_at_ms, 0), coalesce(recency_at_ms, 0)) >= \(Int(cutoffMs))
-        order by touched_at_ms desc
-        limit 24;
-        """
-
-        let task = Process()
-        let output = Pipe()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
-        task.arguments = ["-readonly", "-json", stateDatabasePath, query]
-        task.standardOutput = output
-        task.standardError = Pipe()
-
-        do {
-            try task.run()
-        } catch {
-            return []
-        }
-
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
-        guard task.terminationStatus == 0, !data.isEmpty else { return [] }
-        return (try? JSONDecoder().decode([ThreadIndexEntry].self, from: data)) ?? []
-    }
-
-    private func rolloutPath(forThreadId threadId: String) -> String? {
-        if let cached = rolloutPathByThreadIdCache[threadId] {
-            return cached
-        }
-        guard FileManager.default.fileExists(atPath: stateDatabasePath) else {
-            rolloutPathByThreadIdCache[threadId] = nil
-            return nil
-        }
-
-        let escapedThreadId = threadId.replacingOccurrences(of: "'", with: "''")
-        let query = """
-        select rollout_path
-        from threads
-        where id = '\(escapedThreadId)'
-          and rollout_path is not null
-          and rollout_path <> ''
-        limit 1;
-        """
-
-        let task = Process()
-        let output = Pipe()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
-        task.arguments = ["-readonly", stateDatabasePath, query]
-        task.standardOutput = output
-        task.standardError = Pipe()
-
-        do {
-            try task.run()
-        } catch {
-            rolloutPathByThreadIdCache[threadId] = nil
-            return nil
-        }
-
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
-        guard task.terminationStatus == 0,
-              let rawPath = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !rawPath.isEmpty,
-              FileManager.default.fileExists(atPath: rawPath) else {
-            rolloutPathByThreadIdCache[threadId] = nil
-            return nil
-        }
-        rolloutPathByThreadIdCache[threadId] = rawPath
-        return rawPath
-    }
-
-    private func readRolloutSession(from entry: ThreadIndexEntry, titleIndex: [String: String]) -> RolloutSession? {
-        guard FileManager.default.fileExists(atPath: entry.rolloutPath) else { return nil }
-        let url = URL(fileURLWithPath: entry.rolloutPath)
-        let fingerprint = rolloutFingerprint(at: url)
-        let contentUpdatedAt = fingerprint?.contentUpdatedAt ?? Date(timeIntervalSince1970: entry.touchedAtMs / 1000)
-        let indexedUpdatedAt = Date(timeIntervalSince1970: entry.touchedAtMs / 1000)
-        if let cached = rolloutSessionCache[entry.rolloutPath],
-           let fingerprint,
-           shouldReuseCachedRollout(cached, fingerprint: fingerprint, updatedAt: max(indexedUpdatedAt, contentUpdatedAt)) {
-            let session = cached.session
-            return RolloutSession(
-                id: entry.id,
-                title: titleIndex[entry.id] ?? entry.title ?? session.title,
-                cwd: entry.cwd ?? session.cwd,
-                path: entry.rolloutPath,
-                threadSource: entry.threadSource ?? session.threadSource,
-                updatedAt: max(indexedUpdatedAt, contentUpdatedAt),
-                turnId: session.turnId,
-                turnStartedAt: session.turnStartedAt,
-                turnCompletedAt: session.turnCompletedAt,
-                turnCompletionReason: session.turnCompletionReason,
-                isTurnActive: session.isTurnActive,
-                hasTurnState: session.hasTurnState
-            )
-        }
-
-        let turnState = readRolloutTurnState(at: url)
-
-        let session = RolloutSession(
-            id: entry.id,
-            title: titleIndex[entry.id] ?? entry.title,
-            cwd: entry.cwd,
-            path: entry.rolloutPath,
-            threadSource: entry.threadSource,
-            updatedAt: max(indexedUpdatedAt, contentUpdatedAt),
-            turnId: turnState.turnId,
-            turnStartedAt: turnState.startedAt,
-            turnCompletedAt: turnState.completedAt,
-            turnCompletionReason: turnState.completionReason,
-            isTurnActive: turnState.isActive,
-            hasTurnState: turnState.hasState
-        )
-        cacheRolloutSession(session, fingerprint: fingerprint)
-        return session
-    }
-
-    private func readRolloutSession(at url: URL, updatedAt: Date, titleIndex: [String: String]) -> RolloutSession? {
-        let fingerprint = rolloutFingerprint(at: url)
-        if let cached = rolloutSessionCache[url.path],
-           let fingerprint,
-           shouldReuseCachedRollout(cached, fingerprint: fingerprint, updatedAt: updatedAt) {
-            let session = cached.session
-            return RolloutSession(
-                id: session.id,
-                title: titleIndex[session.id] ?? session.title,
-                cwd: session.cwd,
-                path: session.path,
-                threadSource: session.threadSource,
-                updatedAt: updatedAt,
-                turnId: session.turnId,
-                turnStartedAt: session.turnStartedAt,
-                turnCompletedAt: session.turnCompletedAt,
-                turnCompletionReason: session.turnCompletionReason,
-                isTurnActive: session.isTurnActive,
-                hasTurnState: session.hasTurnState
-            )
-        }
-
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 1024 * 1024),
-              let text = String(data: data, encoding: .utf8),
-              let first = text.split(separator: "\n").first,
-              let jsonData = String(first).data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
-              obj["type"] as? String == "session_meta",
-              let payload = obj["payload"] as? [String: Any],
-              let id = payload["id"] as? String else { return nil }
-        let turnState = readRolloutTurnState(at: url)
-
-        let session = RolloutSession(
-            id: id,
-            title: titleIndex[id] ?? payload["thread_name"] as? String ?? payload["agent_nickname"] as? String,
-            cwd: payload["cwd"] as? String,
-            path: url.path,
-            threadSource: payload["thread_source"] as? String,
-            updatedAt: updatedAt,
-            turnId: turnState.turnId,
-            turnStartedAt: turnState.startedAt,
-            turnCompletedAt: turnState.completedAt,
-            turnCompletionReason: turnState.completionReason,
-            isTurnActive: turnState.isActive,
-            hasTurnState: turnState.hasState
-        )
-        cacheRolloutSession(session, fingerprint: fingerprint)
-        return session
-    }
-
-    private func rolloutFingerprint(at url: URL) -> RolloutFileFingerprint? {
-        guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
-              let contentUpdatedAt = values.contentModificationDate,
-              let fileSize = values.fileSize,
-              fileSize >= 0 else { return nil }
-        return RolloutFileFingerprint(contentUpdatedAt: contentUpdatedAt, fileSize: UInt64(fileSize))
-    }
-
-    private func shouldReuseCachedRollout(
-        _ cached: RolloutSessionCacheEntry,
-        fingerprint: RolloutFileFingerprint,
-        updatedAt: Date
-    ) -> Bool {
-        guard cached.fingerprint == fingerprint else { return false }
-        if cached.session.hasTurnState {
-            if cached.session.isTurnActive {
-                return cached.parsedAt.timeIntervalSince(fingerprint.contentUpdatedAt) >= activeCacheSettleWindow
-            }
-            return true
-        }
-        return Date().timeIntervalSince(updatedAt) >= activeWriteWindow
-    }
-
-    private func cacheRolloutSession(_ session: RolloutSession, fingerprint: RolloutFileFingerprint?) {
-        guard let fingerprint else {
-            rolloutSessionCache.removeValue(forKey: session.path)
-            return
-        }
-        rolloutSessionCache[session.path] = RolloutSessionCacheEntry(
-            fingerprint: fingerprint,
-            session: session,
-            parsedAt: Date()
-        )
-        guard rolloutSessionCache.count > 256 else { return }
-        let oldestKeys = rolloutSessionCache
-            .sorted { $0.value.fingerprint.contentUpdatedAt < $1.value.fingerprint.contentUpdatedAt }
-            .prefix(rolloutSessionCache.count - 256)
-            .map(\.key)
-        oldestKeys.forEach { rolloutSessionCache.removeValue(forKey: $0) }
-    }
-
-    private func readSessionTitleIndex() -> [String: String] {
-        guard let handle = FileHandle(forReadingAtPath: sessionIndexPath) else { return [:] }
-        defer { try? handle.close() }
-        guard let data = try? handle.readToEnd(),
-              let content = String(data: data, encoding: .utf8) else { return [:] }
-
-        return content
-            .split(separator: "\n")
-            .reduce(into: [String: String]()) { result, line in
-                guard let lineData = String(line).data(using: .utf8),
-                      let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
-                      let id = obj["id"] as? String,
-                      let title = obj["thread_name"] as? String,
-                      !title.isEmpty else { return }
-                result[id] = title
-            }
-    }
-
-    private func readRolloutTurnState(at url: URL) -> (turnId: String?, startedAt: Date?, completedAt: Date?, completionReason: String?, isActive: Bool, hasState: Bool) {
-        let chunk: UInt64 = 2 * 1024 * 1024
-        let objects = readJSONObjectsFromTail(at: url, maxBytes: chunk)
-        guard !objects.isEmpty else { return (nil, nil, nil, nil, false, false) }
-
-        var lastTurnId: String?
-        var openTurnStartedAt: Date?
-        var lastCompletedStartedAt: Date?
-        var lastCompletedAt: Date?
-        var completedTurnIds = Set<String>()
-        var firstSeenByTurnId: [String: Date] = [:]
-        var terminalAnswerTurnIds = Set<String>()
-        var abortedTurnIds = Set<String>()
-        var completionReasonByTurnId: [String: String] = [:]
-        var sawCompaction = false
-
-        for obj in objects {
-            guard let type = obj["type"] as? String else { continue }
-
-            let timestamp = (obj["timestamp"] as? String).flatMap { ISO8601DateFormatter.codexAny.date(from: $0) }
-            if type == "compacted" {
-                sawCompaction = true
-            }
-
-            if type == "event_msg",
-               let payload = obj["payload"] as? [String: Any],
-               payload["type"] as? String == "task_started",
-               let turnId = payload["turn_id"] as? String {
-                lastTurnId = turnId
-                if let timestamp {
-                    firstSeenByTurnId[turnId] = min(firstSeenByTurnId[turnId] ?? timestamp, timestamp)
-                    openTurnStartedAt = openTurnStartedAt.map { min($0, timestamp) } ?? timestamp
-                }
-            } else if type == "turn_context",
-               let payload = obj["payload"] as? [String: Any],
-               let turnId = payload["turn_id"] as? String {
-                lastTurnId = turnId
-                if let timestamp {
-                    firstSeenByTurnId[turnId] = firstSeenByTurnId[turnId] ?? timestamp
-                    openTurnStartedAt = openTurnStartedAt ?? timestamp
-                }
-            } else if type == "event_msg",
-                      let payload = obj["payload"] as? [String: Any],
-                      payload["type"] as? String == "task_complete",
-                      let turnId = payload["turn_id"] as? String {
-                lastTurnId = turnId
-                completedTurnIds.insert(turnId)
-                completionReasonByTurnId[turnId] = "completed"
-                if let completedAt = completedAt(from: payload, fallback: timestamp) {
-                    lastCompletedStartedAt = openTurnStartedAt ?? firstSeenByTurnId[turnId]
-                    lastCompletedAt = completedAt
-                }
-                if turnId == lastTurnId {
-                    openTurnStartedAt = nil
-                }
-            } else if type == "event_msg",
-                      let payload = obj["payload"] as? [String: Any],
-                      let turnId = abortedTurnId(from: payload, fallback: lastTurnId) {
-                lastTurnId = turnId
-                abortedTurnIds.insert(turnId)
-                completionReasonByTurnId[turnId] = "stopped"
-                lastCompletedStartedAt = openTurnStartedAt ?? firstSeenByTurnId[turnId]
-                lastCompletedAt = timestamp
-                if turnId == lastTurnId {
-                    openTurnStartedAt = nil
-                }
-            } else if type == "event_msg",
-                      let payload = obj["payload"] as? [String: Any],
-                      payload["type"] as? String == "context_compacted" {
-                sawCompaction = true
-            } else if type == "response_item",
-                      let payload = obj["payload"] as? [String: Any],
-                      let turnId = turnId(from: payload) {
-                lastTurnId = turnId
-                if let timestamp {
-                    firstSeenByTurnId[turnId] = firstSeenByTurnId[turnId] ?? timestamp
-                    openTurnStartedAt = openTurnStartedAt ?? firstSeenByTurnId[turnId]
-                }
-                if payload["type"] as? String == "message",
-                   payload["role"] as? String == "assistant",
-                   payload["phase"] as? String == "final_answer" {
-                    terminalAnswerTurnIds.insert(turnId)
-                    completionReasonByTurnId[turnId] = completionReasonByTurnId[turnId] ?? "completed"
-                    lastCompletedStartedAt = openTurnStartedAt ?? firstSeenByTurnId[turnId]
-                    lastCompletedAt = timestamp
-                    openTurnStartedAt = nil
-                }
-            }
-        }
-
-        guard let turnId = lastTurnId else { return (nil, nil, nil, nil, false, false) }
-        let isComplete = completedTurnIds.contains(turnId)
-            || terminalAnswerTurnIds.contains(turnId)
-            || abortedTurnIds.contains(turnId)
-        if isComplete {
-            var startedAt = lastCompletedStartedAt ?? firstSeenByTurnId[turnId]
-            if let fullStart = readTaskStartedAt(in: url, turnId: turnId) {
-                startedAt = min(startedAt ?? fullStart, fullStart)
-            }
-            return (turnId, startedAt, lastCompletedAt, completionReasonByTurnId[turnId] ?? "unknown", false, true)
-        }
-        var startedAt = openTurnStartedAt ?? firstSeenByTurnId[turnId]
-        if startedAt == nil,
-           sawCompaction,
-           let fullStart = readTaskStartedAt(in: url, turnId: turnId) {
-            startedAt = min(startedAt ?? fullStart, fullStart)
-        }
-        return (turnId, startedAt, nil, nil, true, true)
-    }
-
-    private func readJSONObjectsFromTail(at url: URL, maxBytes: UInt64) -> [[String: Any]] {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
-        defer { try? handle.close() }
-
-        guard let size = try? handle.seekToEnd() else { return [] }
-        let intendedOffset = size > maxBytes ? size - maxBytes : 0
-        let readOffset = intendedOffset > 0 ? intendedOffset - 1 : 0
-        guard (try? handle.seek(toOffset: readOffset)) != nil,
-              var data = try? handle.readToEnd() else { return [] }
-
-        if intendedOffset > 0 {
-            guard let newline = data.firstIndex(of: 0x0A) else { return [] }
-            let next = data.index(after: newline)
-            data = next < data.endIndex ? Data(data[next...]) : Data()
-        }
-
-        return data.split(separator: 0x0A, omittingEmptySubsequences: true).compactMap { line in
-            guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else {
-                return nil
-            }
-            return object
-        }
-    }
-
-    private func readTaskStartedAt(in url: URL, turnId: String) -> Date? {
-        let cacheKey = "\(url.path)#\(turnId)"
-        if let cached = taskStartedAtCache[cacheKey] {
-            return Date(timeIntervalSince1970: cached)
-        }
-
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.readToEnd(),
-              let text = String(data: data, encoding: .utf8) else { return nil }
-
-        for line in text.split(separator: "\n") {
-            guard let lineData = String(line).data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
-                  obj["type"] as? String == "event_msg",
-                  let payload = obj["payload"] as? [String: Any],
-                  payload["type"] as? String == "task_started",
-                  payload["turn_id"] as? String == turnId,
-                  let rawTimestamp = obj["timestamp"] as? String,
-                  let timestamp = ISO8601DateFormatter.codexAny.date(from: rawTimestamp) else { continue }
-            var cache = taskStartedAtCache
-            cache[cacheKey] = timestamp.timeIntervalSince1970
-            taskStartedAtCache = cache
-            return timestamp
-        }
-        return nil
-    }
-
-    private func completedAt(from payload: [String: Any], fallback: Date?) -> Date? {
-        if let raw = payload["completed_at"] as? Double {
-            return Date(timeIntervalSince1970: raw)
-        }
-        if let raw = payload["completed_at"] as? Int {
-            return Date(timeIntervalSince1970: TimeInterval(raw))
-        }
-        return fallback
-    }
-
-    private func persistedActiveStart(for id: String, detected: Date) -> Date {
-        var cache = activeRolloutStartCache
-        if let cached = cache[id] {
-            let cachedDate = Date(timeIntervalSince1970: cached)
-            if cachedDate <= detected {
-                return cachedDate
-            }
-        }
-        cache[id] = detected.timeIntervalSince1970
-        activeRolloutStartCache = cache
-        return detected
-    }
-
-    private func pruneActiveRolloutStartCache(keeping activeIds: Set<String>) {
-        var cache = activeRolloutStartCache
-        let originalCount = cache.count
-        cache = cache.filter { activeIds.contains($0.key) }
-        if cache.count != originalCount {
-            activeRolloutStartCache = cache
-        }
-    }
-
-    private func abortedTurnId(from payload: [String: Any], fallback: String?) -> String? {
-        guard let eventType = payload["type"] as? String else { return nil }
-        let lowered = eventType.lowercased()
-        let terminalMarkers = ["abort", "cancel", "interrupt", "stop"]
-        guard terminalMarkers.contains(where: { lowered.contains($0) }) else { return nil }
-        return payload["turn_id"] as? String ?? fallback
-    }
-
-    private func turnId(from payload: [String: Any]) -> String? {
-        if let metadata = payload["metadata"] as? [String: Any],
-           let turnId = metadata["turn_id"] as? String {
-            return turnId
-        }
-        if let metadata = payload["internal_chat_message_metadata_passthrough"] as? [String: Any],
-           let turnId = metadata["turn_id"] as? String {
-            return turnId
-        }
-        return nil
-    }
-
     private func isCodexRunning() -> Bool {
         if NSWorkspace.shared.runningApplications.contains(where: { app in
             app.bundleIdentifier == "com.openai.codex" || app.localizedName == "Codex"
@@ -2681,24 +1227,15 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
             return true
         }
 
-        if pgrepMatches(pattern: "/Applications/Codex.app|codex app-server|cua_node/bin/node") {
-            return true
-        }
-
-        return processRows().contains { row in
-            let line = row.raw
-            return line.contains("/Applications/Codex.app/")
-                || line.contains("Codex.app/Contents/MacOS/Codex")
-                || line.contains("codex app-server")
-        }
+        return pgrepMatches(pattern: "/Applications/Codex[.]app|Codex[.]app/Contents/MacOS/Codex|codex app-server|cua_node/bin/node")
     }
 
     private func pgrepMatches(pattern: String) -> Bool {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        task.arguments = ["-fl", pattern]
-        task.standardOutput = Pipe()
-        task.standardError = Pipe()
+        task.arguments = ["-a", "-f", pattern]
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
 
         do {
             try task.run()
@@ -2720,25 +1257,11 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
     }
 
     private func isProcessAlive(pid: Int) -> Bool {
-        guard pid > 0 else { return false }
+        guard pid > 0, pid <= Int(Int32.max) else { return false }
         return kill(pid_t(pid), 0) == 0
     }
 
-    private func activeKernelProcesses(from rows: [ProcessRow]) -> [(project: String, pid: Int, startedAt: Date?)] {
-        rows.compactMap { row in
-            let line = row.command
-            guard line.contains("cua_node/bin/node"),
-                  line.contains("--session-id"),
-                  line.contains("--working-dir") else { return nil }
-            let project = extractWorkingDirectory(from: line).map {
-                URL(fileURLWithPath: $0).lastPathComponent
-            } ?? "Kernel"
-            return (project, row.pid, row.startedAt)
-        }
-    }
-
     private func writeDebug(codexRunning: Bool, selected: String) {
-        guard debugLoggingEnabled else { return }
         let payload: [String: Any] = [
             "ts": ISO8601DateFormatter().string(from: Date()),
             "selected": selected,
@@ -2755,92 +1278,6 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
             let fallback = "{\"selected\":\"\(selected)\",\"debugError\":\"\(error.localizedDescription)\"}\n"
             try? fallback.write(toFile: "/tmp/codex-status-debug-error.json", atomically: true, encoding: .utf8)
         }
-    }
-
-    struct ProcessRow {
-        let pid: Int
-        let elapsedSeconds: Int
-        let command: String
-
-        var startedAt: Date {
-            Date(timeIntervalSinceNow: -TimeInterval(elapsedSeconds))
-        }
-
-        var raw: String {
-            "\(pid) \(command)"
-        }
-    }
-
-    private func processRows() -> [ProcessRow] {
-        let task = Process()
-        let pipe = Pipe()
-        task.executableURL = URL(fileURLWithPath: "/bin/ps")
-        task.arguments = ["axo", "pid=,etime=,command="]
-        task.standardOutput = pipe
-        task.standardError = Pipe()
-
-        do {
-            try task.run()
-        } catch {
-            return []
-        }
-
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
-        guard let output = String(data: data, encoding: .utf8) else { return [] }
-        return output.split(separator: "\n").compactMap { line in
-            let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
-            guard parts.count == 3,
-                  let pid = Int(parts[0]),
-                  let elapsed = elapsedSeconds(from: String(parts[1])) else { return nil }
-            return ProcessRow(pid: pid, elapsedSeconds: elapsed, command: String(parts[2]))
-        }
-    }
-
-    private func elapsedSeconds(from raw: String) -> Int? {
-        let daySplit = raw.split(separator: "-", maxSplits: 1).map(String.init)
-        let dayCount: Int
-        let timePart: String
-        if daySplit.count == 2 {
-            dayCount = Int(daySplit[0]) ?? 0
-            timePart = daySplit[1]
-        } else {
-            dayCount = 0
-            timePart = raw
-        }
-
-        let units = timePart.split(separator: ":").compactMap { Int($0) }
-        let seconds: Int
-        switch units.count {
-        case 3:
-            seconds = units[0] * 3600 + units[1] * 60 + units[2]
-        case 2:
-            seconds = units[0] * 60 + units[1]
-        case 1:
-            seconds = units[0]
-        default:
-            return nil
-        }
-        return dayCount * 86400 + seconds
-    }
-
-    private func extractWorkingDirectory(from command: String) -> String? {
-        guard let range = command.range(of: "--working-dir ") else { return nil }
-        let tail = command[range.upperBound...]
-        return tail.split(separator: " ").first.map(String.init)
-    }
-
-    private func commandTitle(for command: ChatProcess, titleIndex: [String: String]) -> String {
-        if let title = command.chatTitle, !title.isEmpty {
-            return title
-        }
-        if let title = titleIndex[command.conversationId], !title.isEmpty {
-            return title
-        }
-        if let cwd = command.cwd, !cwd.isEmpty {
-            return URL(fileURLWithPath: cwd).lastPathComponent
-        }
-        return command.conversationId
     }
 
     private func truncatedConversationTitle(_ title: String, limit: Int = 50) -> String {
@@ -2876,22 +1313,6 @@ final class CodexStatusController: NSObject, NSMenuDelegate {
         return "\(secs)s"
     }
 
-    private func formatShortDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale.current
-        formatter.timeZone = .current
-        formatter.setLocalizedDateFormatFromTemplate("MMM d, y")
-        return formatter.string(from: date)
-    }
-
-    private func relativeTime(_ date: Date) -> String {
-        let seconds = max(0, Int(Date().timeIntervalSince(date)))
-        if seconds < 10 { return "just now" }
-        if seconds < 60 { return "\(seconds)s ago" }
-        if seconds < 3600 { return "\(seconds / 60)m ago" }
-        if seconds < 86400 { return "\(seconds / 3600)h ago" }
-        return "\(seconds / 86400)d ago"
-    }
 }
 
 #if canImport(Sparkle)
@@ -2953,20 +1374,6 @@ extension CodexStatusController: SPUUpdaterDelegate {
     }
 }
 #endif
-
-extension ISO8601DateFormatter {
-    static let codex: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-
-    static let codexAny: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-}
 
 let app = NSApplication.shared
 let controller = CodexStatusController()

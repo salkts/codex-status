@@ -22,7 +22,6 @@ cleanup() {
   pkill -f "$INSTALLED/.*/CodexStatus" 2>/dev/null || true
   defaults delete "$TEST_BUNDLE_IDENTIFIER" 2>/dev/null || true
   rm -rf "$TEST_ROOT"
-  "$ROOT/build.sh" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -36,6 +35,7 @@ openssl pkey -in "$TEST_ROOT/private.der" -inform DER -pubout -outform DER -out 
 SPARKLE_PUBLIC_KEY="$(tail -c 32 "$TEST_ROOT/public.der" | base64)"
 
 COMMON=(
+  UPDATE_TEST_BUILD_DIR="$TEST_ROOT/build"
   BUNDLE_IDENTIFIER="$TEST_BUNDLE_IDENTIFIER"
   DISPLAY_NAME="Codex Status Update Test"
   FEED_URL="http://127.0.0.1:$PORT/appcast.xml"
@@ -44,7 +44,7 @@ COMMON=(
 )
 
 env "${COMMON[@]}" VERSION=0.2.0 BUILD_NUMBER=2 "$ROOT/build.sh" >/dev/null
-cp -R "$ROOT/build/Codex Status.app" "$TEST_ROOT/Codex Status Update Test.app"
+cp -R "$TEST_ROOT/build/Codex Status.app" "$TEST_ROOT/Codex Status Update Test.app"
 ditto -c -k --sequesterRsrc --keepParent \
   "$TEST_ROOT/Codex Status Update Test.app" \
   "$SERVER/Codex-Status-0.2.0.zip"
@@ -74,7 +74,7 @@ if "$ROOT/vendor/Sparkle/bin/sign_update" --ed-key-file "$KEY_FILE" --verify \
 fi
 
 env "${COMMON[@]}" AUTO_UPDATE_TEST=1 VERSION=0.1.0 BUILD_NUMBER=1 "$ROOT/build.sh" >/dev/null
-cp -R "$ROOT/build/Codex Status.app" "$INSTALLED/Codex Status Update Test.app"
+cp -R "$TEST_ROOT/build/Codex Status.app" "$INSTALLED/Codex Status Update Test.app"
 codesign --force --deep --sign - "$INSTALLED/Codex Status Update Test.app" >/dev/null
 
 python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$SERVER" >"$TEST_ROOT/server.log" 2>&1 &

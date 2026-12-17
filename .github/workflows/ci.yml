@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build-and-update:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 20
 
     steps:
@@ -18,10 +18,13 @@ jobs:
 
       - name: Validate sources and scripts
         run: |
-          bash -n build.sh scripts/*.sh
+          for script in build.sh scripts/*.sh; do bash -n "$script"; done
           plutil -lint Info.plist
           xmllint --noout appcast.xml
           git diff --check
+
+      - name: Test activity tracking and storage
+        run: ./scripts/test.sh
 
       - name: Build universal app
         run: |

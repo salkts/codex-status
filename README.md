@@ -158,9 +158,10 @@ Verify the complete replacement-and-relaunch path locally with:
 ./scripts/test-one-click-update.sh
 ```
 
-The test creates an isolated temporary Sparkle keypair. It never reads or
-modifies the production release signing key. GitHub Actions runs this same
-replacement, signature-rejection, and relaunch fixture on every change.
+The test uses temporary builds and a temporary Sparkle keypair. Neither test
+version starts activity tracking or uses the production release signing key.
+GitHub Actions runs the same replacement, signature-rejection, and relaunch
+fixture on every change.
 
 ## How Status Is Detected
 
@@ -178,21 +179,32 @@ Codex Status reads these local files and locations:
 It also checks that recorded process IDs are still alive before treating command
 records as live.
 
+The app opens the thread index read-only with the system SQLite library. File
+events trigger a refresh, with a 2.5-second check for missed events. Unchanged
+rollouts reuse their last status. For appended data, the reader resumes at the
+previous record boundary and checks that the log still matches the saved
+position. Large messages and tool outputs are processed in chunks. The
+reader keeps only turn metadata between checks.
+
 Activity stats are stored locally at:
 
 ```text
 ~/Library/Application Support/Codex Status/usage-store.json
 ```
 
-The app keeps detailed completed-session rows for the most recent 60 days and
-keeps compact daily rollups indefinitely so the `All` filter remains cheap. It
-does not store prompts, responses, file paths, or conversation titles in the
-activity store.
+The app keeps recent turn IDs, timing, work type and completion reason for
+60 days plus the cutoff day. Daily counts, summed seconds and longest durations
+are kept indefinitely for `All`. The activity file contains no prompts,
+responses, file paths or conversation titles. The app writes it atomically
+when records change or old details expire. If the file cannot be decoded or
+its counts disagree, the app leaves it untouched. Back up this file before
+testing a different build. Older releases cannot read the compact format
+and may reset the file.
 
-On launch, Codex Status also performs a capped 24-hour backfill over recently
-modified rollout JSONL files. The backfill streams each file line by line,
-extracts only turn start/completion metadata, and is capped by file count and
-total bytes so it does not scan the full `~/.codex/sessions` history.
+On launch, a background pass checks up to 48 rollout files modified in the
+last 24 hours for missed turns within the retained period. It also checks up
+to 16 long turns for earlier starts. Both share a 2 GiB read budget. New live
+events continue to update the menu bar while this runs.
 
 ## Menu and Settings
 
@@ -218,21 +230,30 @@ Settings are stored in macOS `UserDefaults` for this app:
 
 The Activity section includes:
 
-- **Turns completed**: completed local Codex turns recorded since this version
-  started tracking.
-- **Active time**: summed active timer duration. Concurrent main/subagent work
+- **Turns completed**: local Codex turns recorded since tracking began.
+- **Total active time**: summed active timer duration. Concurrent main/subagent work
   is summed as Codex work time, not de-overlapped wall-clock time.
 - **Average duration**: active time divided by recorded turns.
 - **Longest turn**: longest recorded completed turn.
-- **Date filters**: `7D`, `30D`, `60D`, and `All`.
+- **Date filters**: `24H` (rolling), `7D`, `30D`, `60D` (local calendar days),
+  and `All`.
 - **Work filters**: `All work`, `Main`, and `Subagents`.
 
 ## Development
 
+Run `./scripts/test.sh` for the tracking, storage and file-watching tests.
+They use temporary fixtures and require no Codex account or Sparkle download.
+
 Main source files:
 
-- `Sources/main.swift`: the macOS app, status detection, rendering, settings,
-  and menu actions.
+- `Sources/main.swift`: AppKit, menu actions, settings and Sparkle.
+- `Sources/ActivitySource.swift`: combines local processes and turn state.
+- `Sources/ThreadIndex.swift` and `Sources/RolloutDirectory.swift`: SQLite
+  lookups and session file discovery.
+- `Sources/RolloutReader.swift`, `Sources/JSONLines.swift` and
+  `Sources/FileStamp.swift`: incremental log reading and turn boundaries.
+- `Sources/UsageLedger.swift` and `Sources/UsageMaintenance.swift`: activity
+  storage, filtering and background recovery.
 - `Info.plist`: app bundle, Sparkle feed, and update verification metadata.
 - `build.sh`: direct `swiftc` build script.
 - `Assets/`: local menu bar artwork used by the build.
@@ -246,14 +267,9 @@ Main source files:
   publication with Sparkle and checksum verification.
 - `scripts/test-one-click-update.sh`: local `0.1.0 -> 0.2.0` update test.
 - `scripts/test-public-update.sh`: installed-app verification against the live
-  GitHub appcast and release archive.
+  GitHub appcast and release archive. Use a clean macOS account because
+  the downloaded release will use that account's real app settings and data.
 - `scripts/verify-release.sh`: plist, code-signing, and DMG verification helper.
-
-Build command used by `build.sh`:
-
-```bash
-swiftc -O -framework Cocoa Sources/main.swift -o "build/Codex Status.app/Contents/MacOS/CodexStatus"
-```
 
 Disable ad-hoc signing during development with:
 
@@ -321,10 +337,10 @@ Login Items and confirm Codex Status is allowed.
 - Local-state only; it does not query OpenAI services or remote Codex servers.
 - Status accuracy depends on Codex's current local file formats under
   `~/.codex`.
-- Activity stats start from the version that introduced tracking; there is no
-  historical backfill.
-- Current build scripts produce a native binary for the build machine
-  architecture. The DMG generated on Apple Silicon is arm64-only.
+- Activity tracking starts at first launch. Recovery is bounded and does not
+  import arbitrary earlier chat history.
+- Local builds target the current Mac. Use `UNIVERSAL=1 ./build.sh` for
+  Apple Silicon and Intel.
 - Public releases should be Developer ID signed and notarized. Local builds are
   ad-hoc signed unless `CODESIGN=0` is set.
 - Completed conversations are shown only briefly and only when the recorded turn

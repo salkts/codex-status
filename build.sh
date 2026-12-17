@@ -3,6 +3,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 BUILD_DIR="$ROOT/build"
+SWIFTC_ARGS=(-Osize -whole-module-optimization -framework Cocoa)
+if [[ "${BUNDLE_IDENTIFIER:-}" == "com.sal.codex-status.updater-test" || "${AUTO_UPDATE_TEST:-0}" == "1" ]]; then
+  BUILD_DIR="${UPDATE_TEST_BUILD_DIR:?Missing temporary updater test build directory}"
+  SWIFTC_ARGS+=(-D UPDATE_TEST)
+fi
 APP="$BUILD_DIR/Codex Status.app"
 CONTENTS="$APP/Contents"
 MACOS="$CONTENTS/MacOS"
@@ -15,11 +20,6 @@ if [[ "${WITH_SPARKLE:-1}" == "1" && -z "${SPARKLE_FRAMEWORK:-}" ]]; then
   "$ROOT/scripts/fetch-sparkle.sh"
   SPARKLE_FRAMEWORK="$ROOT/vendor/Sparkle/Sparkle.framework"
 fi
-
-SWIFTC_ARGS=(
-  -O
-  -framework Cocoa
-)
 
 if [[ -n "${SPARKLE_FRAMEWORK:-}" && -d "$SPARKLE_FRAMEWORK" ]]; then
   SWIFTC_ARGS+=(
@@ -34,12 +34,12 @@ if [[ "${UNIVERSAL:-0}" == "1" ]]; then
   SWIFT_SDK="$(xcrun --sdk macosx --show-sdk-path)"
   ARM_BINARY="$BUILD_DIR/CodexStatus-arm64"
   INTEL_BINARY="$BUILD_DIR/CodexStatus-x86_64"
-  swiftc "${SWIFTC_ARGS[@]}" -sdk "$SWIFT_SDK" -target arm64-apple-macos12.0 "$ROOT/Sources/main.swift" -o "$ARM_BINARY"
-  swiftc "${SWIFTC_ARGS[@]}" -sdk "$SWIFT_SDK" -target x86_64-apple-macos12.0 "$ROOT/Sources/main.swift" -o "$INTEL_BINARY"
+  swiftc "${SWIFTC_ARGS[@]}" -sdk "$SWIFT_SDK" -target arm64-apple-macos12.0 "$ROOT"/Sources/*.swift -o "$ARM_BINARY"
+  swiftc "${SWIFTC_ARGS[@]}" -sdk "$SWIFT_SDK" -target x86_64-apple-macos12.0 "$ROOT"/Sources/*.swift -o "$INTEL_BINARY"
   lipo -create "$ARM_BINARY" "$INTEL_BINARY" -output "$MACOS/CodexStatus"
   rm -f "$ARM_BINARY" "$INTEL_BINARY"
 else
-  swiftc "${SWIFTC_ARGS[@]}" "$ROOT/Sources/main.swift" -o "$MACOS/CodexStatus"
+  swiftc "${SWIFTC_ARGS[@]}" "$ROOT"/Sources/*.swift -o "$MACOS/CodexStatus"
 fi
 
 cp "$ROOT/Info.plist" "$CONTENTS/Info.plist"
@@ -79,9 +79,6 @@ cp "$ROOT/Assets/codexTemplate.png" "$RESOURCES/codexTemplate.png"
 cp "$ROOT/Assets/codexStartupLogo.png" "$RESOURCES/codexStartupLogo.png"
 if [[ -f "$ROOT/Assets/codexOutlineLogo.svg" ]]; then
   cp "$ROOT/Assets/codexOutlineLogo.svg" "$RESOURCES/codexOutlineLogo.svg"
-fi
-if compgen -G "$ROOT/Assets/StatusFrames/codex-active-*.png" > /dev/null; then
-  cp "$ROOT"/Assets/StatusFrames/codex-active-*.png "$RESOURCES/"
 fi
 
 if [[ -n "${SPARKLE_FRAMEWORK:-}" && -d "$SPARKLE_FRAMEWORK" ]]; then

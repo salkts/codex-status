@@ -11,9 +11,9 @@ if [[ -d "$FRAMEWORK" && -x "$VENDOR_DIR/bin/generate_appcast" ]]; then
   exit 0
 fi
 
-ARCHIVE="$(mktemp -t sparkle).tar.xz"
 EXTRACT_DIR="$(mktemp -d -t sparkle)"
-trap 'rm -f "$ARCHIVE"; rm -rf "$EXTRACT_DIR"' EXIT
+ARCHIVE="$EXTRACT_DIR/Sparkle.tar.xz"
+trap 'rm -rf "$EXTRACT_DIR"' EXIT
 
 curl --fail --location --silent --show-error \
   "https://github.com/sparkle-project/Sparkle/releases/download/${VERSION}/Sparkle-${VERSION}.tar.xz" \

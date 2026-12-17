@@ -1,0 +1,7 @@
+try testUsageLedger()
+try testUsageMaintenance()
+try testThreadIndex()
+try testRolloutDirectory()
+try testRolloutReader()
+try testActivitySource()
+print("Codex Status tests passed")

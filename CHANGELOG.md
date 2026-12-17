@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.3
+
+- Read new Codex events incrementally, process large log entries in chunks
+  and avoid reloading unchanged timers or rewriting unchanged stats.
+- Track completed, stopped and archived turns more reliably. Keep the
+  original start time across context compaction.
+- Keep lifetime activity totals when older turn details expire. Run bounded
+  recovery of recently missed turns in the background.
+- Reduce the size of local activity data and remove stale timer caches.
+  Older versions cannot read the compact activity file and may reset it.
+  Back up `~/Library/Application Support/Codex Status/usage-store.json`
+  before upgrading if you might need to downgrade.
+
 ## 0.2.2
 
 - Add a true rolling 24-hour filter to Activity statistics.
